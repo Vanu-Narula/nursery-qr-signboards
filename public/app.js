@@ -804,7 +804,8 @@ function renderBrand() {
   $('#register-nursery').innerHTML = nursery.length
     ? `${esc(st.nursery_en || '')}${st.nursery_pa ? ` <span lang="pa">${esc(st.nursery_pa)}</span>` : ''}`
     : '';
-  $('#name-nudge').hidden = !S.catalog || (st.nursery_en !== DEFAULT_SETTINGS.nursery_en && Boolean(st.nursery_en));
+  // Remind only while the placeholder name is still set; a blank name is a choice (boards shared between nurseries).
+  $('#name-nudge').hidden = !S.catalog || st.nursery_en !== DEFAULT_SETTINGS.nursery_en;
 }
 
 function plantsSorted() {
