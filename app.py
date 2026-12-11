@@ -64,6 +64,8 @@ class Plant(BaseModel):
     scientific: str = Field("", max_length=120)
     family: str = Field("", max_length=80)
     type: str = Field("", max_length=20)
+    uses: list[Literal["herbal", "ornamental", "timber"]] = Field(default_factory=list, max_length=3)
+    photo_credit: str = Field("", max_length=300)
     desc_en: str = Field("", max_length=8000)
     desc_pa: str = Field("", max_length=8000)
 
@@ -108,7 +110,8 @@ class SignboardRequest(BaseModel):
     plants: list[SignItem] = Field(..., min_length=1, max_length=500)
     settings: Settings = Settings()
     size: Literal["A4", "A5", "A6"] = "A5"
-    template: Literal["classic", "forest", "sarson", "herbarium", "bigqr"] = "classic"
+    template: Literal["classic", "sarson", "herbarium", "minimal", "leaf",
+                      "forest", "bigqr", "phulkari", "wood", "slate"] = "classic"
 
 
 # --------------------------------------------------------------------------- #
@@ -184,7 +187,7 @@ def config() -> dict:
     return {
         "googleClientId": os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
         "signSizes": list(SIGN_SIZES),
-        "templates": {k: {"en": v[0], "pa": v[1]} for k, v in TEMPLATES.items()},
+        "templates": {k: {"en": v[0], "pa": v[1], "theme": v[2]} for k, v in TEMPLATES.items()},
     }
 
 

@@ -5,7 +5,7 @@ A small web app for **Punjab Forest Department** nurseries. For each plant speci
 1. take a photo on your phone and type the Punjabi and English names and a description;
 2. the app makes a **plant information PDF** (Punjabi + English, with the photo),
    saves it in **your Google Drive** and makes it viewable by anyone with the link;
-3. the app makes a **printable signboard** (A4, A5 or A6, in one of five designs) with the
+3. the app makes a **printable signboard** (A4, A5 or A6, in one of ten designs) with the
    plant's names and a **QR code** that opens that PDF.
 
 Visitors scan the QR code with any phone camera and the PDF opens. No app or login is needed.
@@ -97,6 +97,8 @@ allow access to Google Drive.
 2. Tap **Add plant** (the yellow button), then **Take photo**, and fill in the names
    (Punjabi keyboard: Gboard → Languages → Punjabi) and the descriptions. The signboard
    preview updates as you type. Start a line with `-` to make a bullet point in the PDF.
+   Tick **Used as** (Herbal, Ornamental, Timber; as many as apply): they show as coloured tags on
+   the signboard and in the PDF, and the plant list can be filtered by them.
    To try the app quickly, tap **Try it with an example plant: Areca palm**.
    **Writing the descriptions with AI (free):** type the plant's name, then tap **Ask ChatGPT**
    or **Ask Claude**. Your own ChatGPT or Claude opens in a new tab with a question about the
@@ -118,14 +120,22 @@ allow access to Google Drive.
 6. **Print signboards** gives one PDF with every board (or only those matching your search or
    filter, or the ones you selected), one board per page at actual size, for the print shop.
 7. **Settings** (tap the round initial at the top right) sets the department and nursery names
-   printed on every page, the **signboard design** and the board size. The five designs are
-   Classic green, Deep forest, Sarson yellow, Herbarium label and Big QR; each is shown with
-   a real plant. After choosing a new design or size, the register shows **Update them**, which
+   printed on every page, the **signboard design** and the board size. There are ten designs in
+   two groups, each shown with a real plant: **light boards** (Classic green, Sarson yellow,
+   Herbarium label, Simple white, Leaf) and **dark boards** (Deep forest, Big QR, Phulkari,
+   Wooden board, Slate). After choosing a new design or size, the register shows **Update them**, which
    remakes only the signboards (quick, no photos involved). After changing the names,
    **Rebuild all files** updates every PDF and board. Links and QR codes stay the same either
    way, so boards already printed keep working. **Clean up leftover files** moves files
    from interrupted saves (not used by any plant) to Drive trash.
-8. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
+8. **Export list** downloads a spreadsheet (CSV) of all plants with their descriptions and links.
+   **Settings → Add plants from a spreadsheet** does the reverse: choose a CSV with the same
+   columns (English name is the only required one) and every new plant gets its PDF, QR link and
+   signboard. Plants already in the register (same scientific name) are skipped, so the same file
+   can be chosen again to finish an interrupted import. The *Photo link* column can be a Wikipedia
+   article (its main photo is used), a Wikimedia Commons file page, or a direct image link; for
+   Wikipedia and Commons the photographer and licence are looked up and printed under the photo.
+   Taking your own photo of a plant later replaces the downloaded one and its credit.
 9. The phone's back button closes the plant card or the form, like in any app.
 10. **Staying signed in:** Google's sign-in lasts one hour at a time (Google sets this; apps can't
     change it). The app remembers the sign-in on the phone, so reloading the page or reopening the
