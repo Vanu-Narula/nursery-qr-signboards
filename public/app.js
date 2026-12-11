@@ -26,6 +26,8 @@ const DEFAULT_SETTINGS = {
   nursery_pa: 'ਜੰਗਲਾਤ ਨਰਸਰੀ',
   sign_size: 'A5',
 };
+// Version of the PDF/signboard layout. 2 = no plant numbers printed.
+const LAYOUT_VERSION = 2;
 const PLANT_FIELDS = ['name_pa', 'name_en', 'scientific', 'family', 'type', 'desc_pa', 'desc_en'];
 const TYPES = [
   ['tree', 'Tree', 'ਰੁੱਖ'],
@@ -66,7 +68,14 @@ const S = {
   catalog: null,
   view: 'loading',
   filter: 'all',
-  sort: (() => { try { return localStorage.getItem('nqr-sort') || 'new'; } catch { return 'new'; } })(),
+  sort: (() => {
+    try {
+      const v = localStorage.getItem('nqr-sort');
+      return v === 'number' ? 'old' : (v || 'new');
+    } catch { return 'new'; }
+  })(),
+  selecting: false,
+  selected: new Set(),
   pendingStamp: null,
   draft: null,          // { id, number, rec } of a new plant whose save has started
   editing: null,        // plant record being edited, or null for a new plant
@@ -87,7 +96,6 @@ const S = {
 // --------------------------------------------------------------------------
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const pad3 = (n) => (n == null || n === '' ? '' : String(n).padStart(3, '0'));
 const nowIso = () => new Date().toISOString();
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 const pdfUrl = (id) => `https://drive.google.com/file/d/${id}/view`;
@@ -131,11 +139,11 @@ function toast(msg, ms = 4000) {
 }
 
 function fileBase(rec) {
-  return safeName(`${pad3(rec.number)} - ${rec.name_en}${rec.name_pa ? ' - ' + rec.name_pa : ''}`);
+  return safeName(`${rec.name_en}${rec.name_pa ? ' - ' + rec.name_pa : ''}`);
 }
 
 function pickPlant(rec, withDescriptions = true) {
-  const p = { number: rec.number ?? null };
+  const p = {};
   for (const f of PLANT_FIELDS) {
     if (!withDescriptions && f.startsWith('desc_')) continue;
     p[f] = rec[f] || '';
@@ -220,7 +228,9 @@ function popNav() {
 window.addEventListener('popstate', () => {
   if (navDepth > 0) navDepth -= 1;
   if (S.busy) { pushNav(); return; }
+  if (!$('#confirm').hidden) { $('#confirm').hidden = true; syncScrollLock(); }
   if (!$('#sheet').hidden) { hideSheet(); return; }
+  if (S.selecting) { S.selecting = false; S.selected.clear(); renderList(); return; }
   if (S.view === 'form' || S.view === 'settings') {
     if (S.view === 'form' && S.dirty && !window.confirm('Discard the changes to this plant?')) { pushNav(); return; }
     S.dirty = false;
@@ -232,6 +242,7 @@ function show(view) {
   S.view = view;
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${view}`; });
   $('#fab').hidden = view !== 'list';
+  if (S.catalog) renderSelectBar();
   window.scrollTo(0, 0);
 }
 
@@ -576,6 +587,7 @@ async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {}, l
   });
   rec.signId = sign.id;
   rec.signSize = size;
+  rec.layout = LAYOUT_VERSION;
   step();
 
   return { rec, signBlob, notes };
@@ -606,7 +618,7 @@ function progress(labels, title = 'Saving…') {
     current() { return lis[i]?.textContent || ''; },
     done() {
       $('#progress').hidden = true;
-      document.body.classList.remove('no-scroll');
+      syncScrollLock();
     },
     fail(err, backLabel = 'Back to the form') {
       if (lis[i]) { lis[i].classList.remove('active'); lis[i].classList.add('bad'); }
@@ -640,7 +652,6 @@ function boardHtml(p, { qr = '', placeholder = false } = {}) {
         ${head1 ? `<span class="board-org-pa" lang="pa">${esc(head1)}</span>` : ''}
         ${head2 ? `<span class="board-org-en">${esc(head2)}</span>` : ''}
       </div>
-      ${p.number != null ? `<span class="board-no">No. ${esc(pad3(p.number))}</span>` : ''}
     </div>
     <div class="board-body">
       <div class="board-names">
@@ -713,7 +724,7 @@ function plantsForList() {
 
 function matchesSearch(p, q) {
   if (!q) return true;
-  return [p.name_en, p.name_pa, p.scientific, p.family, pad3(p.number)].some((v) => String(v || '').toLowerCase().includes(q));
+  return [p.name_en, p.name_pa, p.scientific, p.family].some((v) => String(v || '').toLowerCase().includes(q));
 }
 
 function filteredPlants() {
@@ -759,10 +770,15 @@ function renderList() {
   $('#no-results').hidden = !(all.length && !items.length);
   $('#no-results').textContent = q ? `No plants match “${q}”.` : 'No plants of this type.';
 
-  $('#plant-list').innerHTML = items.map((p) => `
-    <li class="tag-item${p.id === S.justSavedId ? ' just-saved' : ''}">
-      <button type="button" class="tag" data-id="${esc(p.id)}" aria-label="Plant ${esc(pad3(p.number))}, ${esc(p.name_en)}">
-        <span class="tag-stub"><span class="tag-no">${esc(pad3(p.number))}</span></span>
+  const list = $('#plant-list');
+  list.classList.toggle('selecting', S.selecting);
+  list.innerHTML = items.map((p) => `
+    <li class="tag-item${p.id === S.justSavedId ? ' just-saved' : ''}${S.selected.has(p.id) ? ' is-selected' : ''}">
+      <button type="button" class="tag" data-id="${esc(p.id)}"${S.selecting ? ` aria-pressed="${S.selected.has(p.id)}"` : ''}>
+        <span class="tag-stub" aria-hidden="true">
+          <svg class="tag-leaf" viewBox="0 0 24 24"><path d="M12 21V11"/><path d="M12 13c0-5 3.5-8 8.5-8-.6 5.3-4 8-8.5 8Z"/><path d="M12 16.5c0-4-2.8-6.5-7-6.5.6 4.5 3.4 6.5 7 6.5Z"/></svg>
+          <svg class="tag-tick" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+        </span>
         <span class="tag-photo">${p.thumbId || p.photoId ? `<img alt="" data-file="${esc(p.thumbId || p.photoId)}">` : ''}</span>
         <span class="tag-names">
           ${p.name_pa ? `<span class="tag-pa" lang="pa">${esc(p.name_pa)}</span>` : ''}
@@ -772,7 +788,16 @@ function renderList() {
       </button>
     </li>`).join('');
   S.justSavedId = null;
-  attachThumbs($('#plant-list'));
+  attachThumbs(list);
+
+  // Plants whose PDF and signboard still carry the old printed number.
+  const old = all.filter((p) => (p.layout || 1) < LAYOUT_VERSION);
+  $('#layout-nudge').hidden = !old.length || S.selecting;
+  $('#layout-nudge-text').textContent = old.length === 1
+    ? '1 plant still has the old number printed on its PDF and signboard.'
+    : `${old.length} plants still have the old numbers printed on their PDFs and signboards.`;
+  $('#btn-select').disabled = all.length === 0;
+  renderSelectBar();
 }
 
 // Thumbnails load from Drive as they scroll into view, four at a time.
@@ -859,9 +884,8 @@ async function printSignboards(tokenP, items) {
         settings: pickSettings(settings()),
         size,
       });
-      const from = pad3(chunk[0].number);
-      const to = pad3(chunk[chunk.length - 1].number);
-      downloadBlob(blob, `Signboards ${size} - ${from} to ${to}.pdf`);
+      const part = items.length > MAX_BOARDS_PER_FILE ? ` (part ${Math.floor(i / MAX_BOARDS_PER_FILE) + 1})` : '';
+      downloadBlob(blob, `Signboards ${size} - ${chunk.length} plant${chunk.length === 1 ? '' : 's'}${part}.pdf`);
     }
     toast(`Downloaded. Each page is one ${size} signboard at actual size.`, 6000);
   } catch (e) {
@@ -872,10 +896,11 @@ async function printSignboards(tokenP, items) {
 
 function exportCsv() {
   const cols = [
-    ['Number', (p) => pad3(p.number)], ['Punjabi name', (p) => p.name_pa], ['English name', (p) => p.name_en],
+    ['Punjabi name', (p) => p.name_pa], ['English name', (p) => p.name_en],
     ['Scientific name', (p) => p.scientific], ['Family', (p) => p.family], ['Type', (p) => TYPE_MAP[p.type]?.[1] || ''],
     ['Plant PDF link (QR)', plantUrl],
     ['Signboard file', (p) => (p.signId ? pdfUrl(p.signId) : '')],
+    ['Added on', (p) => (p.createdAt || '').slice(0, 10)],
     ['Last updated', (p) => (p.updatedAt || '').slice(0, 10)],
   ];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -894,7 +919,6 @@ function openSheet(id, { saved = false, notes = [] } = {}) {
   S.sheetId = id;
   const url = plantUrl(p);
   $('#sheet-saved').hidden = !saved;
-  $('#sheet-no').textContent = `No. ${pad3(p.number)}`;
   $('#sheet-title').textContent = p.name_pa || p.name_en;
   $('#sheet-en').textContent = p.name_pa ? p.name_en : '';
   $('#sheet-en').hidden = !p.name_pa;
@@ -930,7 +954,7 @@ function hideSheet() {
   const sheet = $('#sheet');
   sheet.classList.remove('open');
   S.sheetId = null;
-  document.body.classList.remove('no-scroll');
+  document.body.classList.toggle('no-scroll', !$('#progress').hidden || !$('#confirm').hidden);
   if (S.pendingStamp && S.view === 'list') {
     S.justSavedId = S.pendingStamp;
     S.pendingStamp = null;
@@ -1000,9 +1024,8 @@ function readForm() {
 
 function updatePreview() {
   const data = readForm();
-  const number = S.editing?.number ?? S.catalog?.nextNumber ?? null;
   const qr = S.editing ? plantUrl(S.editing) : '';
-  renderBoard($('#preview-board'), { ...data, number }, { qr: qr ? qrSrc(qr) : '', placeholder: true });
+  renderBoard($('#preview-board'), data, { qr: qr ? qrSrc(qr) : '', placeholder: true });
 }
 
 function formIsEmpty() {
@@ -1026,11 +1049,7 @@ function openForm(rec, { noPush = false } = {}) {
   const typeInput = form.querySelector(`input[name="type"][value="${rec?.type || ''}"]`);
   if (typeInput) typeInput.checked = true;
   $('#form-title').textContent = rec ? 'Edit plant' : 'New plant';
-  $('#form-number').hidden = !rec;
-  $('#form-number').textContent = rec ? pad3(rec.number) : '';
   $('#danger').hidden = !rec;
-  $('#btn-delete').classList.remove('armed');
-  $('#btn-delete').textContent = 'Delete this plant';
   $('#btn-example').hidden = Boolean(rec);
   $('#btn-save').textContent = rec ? 'Save changes' : 'Save and make PDF';
   $('#form-warning').hidden = true;
@@ -1169,38 +1188,203 @@ async function savePlant(tokenP, data) {
   }
 }
 
-function onDeleteTap() {
-  const btn = $('#btn-delete');
-  if (!btn.classList.contains('armed')) {
-    btn.classList.add('armed');
-    btn.textContent = 'Tap again to delete';
-    setTimeout(() => { btn.classList.remove('armed'); btn.textContent = 'Delete this plant'; }, 5000);
-    return;
-  }
-  const rec = S.editing;
-  if (!rec || S.busy) return;
-  const tokenP = ensureToken();
-  deletePlant(tokenP, rec);
+// --------------------------------------------------------------------------
+// Deleting plants
+// --------------------------------------------------------------------------
+function syncScrollLock() {
+  const locked = !$('#sheet').hidden || !$('#progress').hidden || !$('#confirm').hidden;
+  document.body.classList.toggle('no-scroll', locked);
 }
 
-async function deletePlant(tokenP, rec) {
+// In-page confirmation. `onConfirm` runs inside the tap, so a Google sign-in
+// pop-up (if needed) is allowed by the browser.
+function askConfirm({ title, body, ok = 'Delete', onConfirm }) {
+  $('#confirm-title').textContent = title;
+  $('#confirm-body').textContent = body;
+  $('#confirm-ok').textContent = ok;
+  $('#confirm').hidden = false;
+  syncScrollLock();
+  const close = () => { $('#confirm').hidden = true; syncScrollLock(); };
+  $('#confirm-cancel').onclick = close;
+  $('#confirm-ok').onclick = () => { close(); onConfirm(); };
+  setTimeout(() => $('#confirm-cancel').focus(), 30);
+}
+
+const plantLabel = (p) => [p.name_en, p.name_pa].filter(Boolean).join(' / ') || 'this plant';
+
+function confirmDelete(recs, after) {
+  const one = recs.length === 1;
+  askConfirm({
+    title: one ? `Delete ${plantLabel(recs[0])}?` : `Delete ${recs.length} plants?`,
+    body: (one
+      ? 'Its PDF, signboard and photo move to Google Drive trash, where you can restore them for 30 days.'
+      : 'Their PDFs, signboards and photos move to Google Drive trash, where you can restore them for 30 days.')
+      + (one ? '\nIf its signboard is already printed, its QR code will stop working.' : '\nPrinted signboards for these plants will stop working.'),
+    ok: one ? 'Delete plant' : `Delete ${recs.length} plants`,
+    onConfirm: () => deletePlants(ensureToken(), recs, after),
+  });
+}
+
+async function deletePlants(tokenP, recs, after = () => {}) {
+  if (S.busy || !recs.length) return;
   S.busy = true;
-  const steps = progress(['Checking Google sign-in', 'Moving its files to Drive trash', 'Updating the plant register'], 'Deleting…');
+  const many = recs.length > 1;
+  const steps = progress(['Checking Google sign-in',
+    many ? `Moving files to Drive trash (0 of ${recs.length})` : 'Moving its files to Drive trash',
+    'Updating the plant register'], many ? `Deleting ${recs.length} plants…` : 'Deleting…');
+  const done = [];
   try {
     await tokenP;
     steps.next();
-    await Promise.all([trashFile(rec.pdfId), trashFile(rec.signId), trashFile(rec.photoId), trashFile(rec.thumbId)]);
+    for (let i = 0; i < recs.length; i += 1) {
+      const r = recs[i];
+      if (many) steps.label(`Moving files to Drive trash (${i + 1} of ${recs.length})`);
+      await Promise.all([r.pdfId, r.signId, r.photoId, r.thumbId].map((id) => trashFile(id)));
+      done.push(r.id);
+    }
     steps.next();
-    await mutateCatalog((c) => { delete c.plants[rec.id]; });
+    await mutateCatalog((c) => { for (const id of done) delete c.plants[id]; });
     steps.next();
     steps.done();
-    S.dirty = false;
     S.busy = false;
-    if (!popNav()) showList();
-    toast('Deleted. Its files stay in Drive trash for 30 days.', 6000);
+    S.dirty = false;
+    for (const id of done) S.selected.delete(id);
+    after();
+    renderList();
+    toast(many
+      ? `${done.length} plants deleted. Their files stay in Drive trash for 30 days.`
+      : `${plantLabel(recs[0])} deleted. Its files stay in Drive trash for 30 days.`, 6000);
   } catch (e) {
-    reportError(`delete: ${steps.current()}`, e, { plant: rec.id });
-    steps.fail(e);
+    if (done.length) {
+      try { await mutateCatalog((c) => { for (const id of done) delete c.plants[id]; }); } catch { /* keep the original error */ }
+    }
+    reportError(`delete: ${steps.current()}`, e, { count: recs.length });
+    steps.fail(new Error(done.length && many
+      ? `${e.message} (${done.length} of ${recs.length} deleted; tap Delete again for the rest).`
+      : e.message), 'Close');
+    renderList();
+  } finally {
+    S.busy = false;
+  }
+}
+
+// After deleting from the card or the form, go back to the list.
+function backToList() {
+  if (!popNav()) { hideSheet(); showList(); }
+}
+
+// Selecting several plants (to delete or print them together)
+function startSelecting() {
+  if (S.selecting) return;
+  S.selecting = true;
+  S.selected.clear();
+  pushNav();
+  renderList();
+}
+
+function stopSelecting() {
+  if (!S.selecting) return;
+  if (!popNav()) { S.selecting = false; S.selected.clear(); renderList(); }
+}
+
+function renderSelectBar() {
+  const on = S.selecting && S.view === 'list';
+  $('#select-bar').hidden = !on;
+  $('#fab').classList.toggle('away', on);
+  document.querySelector('main').classList.toggle('selecting', on);
+  document.body.classList.toggle('has-select-bar', on);
+  $('.register-tools').hidden = on;
+  if (!on) return;
+  const n = S.selected.size;
+  $('#select-count').textContent = n ? `${n} selected` : 'Tap plants to select them';
+  $('#select-delete').disabled = n === 0;
+  $('#select-print').disabled = n === 0;
+  $('#select-delete').textContent = n ? `Delete ${n}` : 'Delete';
+  const visible = filteredPlants();
+  const allOn = visible.length > 0 && visible.every((p) => S.selected.has(p.id));
+  $('#select-all').textContent = allOn ? 'Clear' : 'Select all';
+}
+
+function toggleSelected(id, btn) {
+  if (S.selected.has(id)) S.selected.delete(id); else S.selected.add(id);
+  const on = S.selected.has(id);
+  btn.closest('.tag-item').classList.toggle('is-selected', on);
+  btn.setAttribute('aria-pressed', String(on));
+  renderSelectBar();
+}
+
+function selectedPlants() {
+  return plantsSorted().filter((p) => S.selected.has(p.id));
+}
+
+// Leftover files: files the app made whose plant is no longer in the register
+async function listAppFiles() {
+  const q = `(${['photo', 'thumb', 'pdf', 'sign'].map((r) => `appProperties has { key='nqr' and value='${r}' }`).join(' or ')}) and trashed=false`;
+  let files = [];
+  let page = '';
+  do {
+    const r = await driveJson(`/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name,modifiedTime)&pageSize=1000&spaces=drive${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`);
+    files = files.concat(r.files || []);
+    page = r.nextPageToken || '';
+  } while (page);
+  return files;
+}
+
+function onCleanupTap() {
+  if (S.busy) return;
+  findLeftovers(ensureToken());
+}
+
+async function findLeftovers(tokenP) {
+  S.busy = true;
+  const steps = progress(['Checking Google sign-in', 'Looking through the Drive folder'], 'Looking for leftover files…');
+  try {
+    await tokenP;
+    steps.next();
+    const [files, cat] = await Promise.all([listAppFiles(), fetchCatalog()]);
+    S.catalog = cat;
+    const used = new Set();
+    for (const p of Object.values(cat.plants)) for (const k of ['photoId', 'thumbId', 'pdfId', 'signId']) if (p[k]) used.add(p[k]);
+    const cutoff = Date.now() - 15 * 60 * 1000; // leave anything a save on another phone may still be using
+    const left = files.filter((f) => !used.has(f.id) && Date.parse(f.modifiedTime) < cutoff);
+    steps.next();
+    steps.done();
+    S.busy = false;
+    if (!left.length) {
+      toast('No leftover files. Every file in the folder belongs to a plant in the register.', 6000);
+      return;
+    }
+    const names = left.slice(0, 6).map((f) => `• ${f.name}`).join('\n') + (left.length > 6 ? `\n…and ${left.length - 6} more` : '');
+    askConfirm({
+      title: `Move ${left.length} leftover file${left.length === 1 ? '' : 's'} to Drive trash?`,
+      body: `No plant in the register uses ${left.length === 1 ? 'this file' : 'these files'}:\n${names}\nYou can restore them from Drive trash for 30 days.`,
+      ok: 'Move to trash',
+      onConfirm: () => trashLeftovers(ensureToken(), left),
+    });
+  } catch (e) {
+    reportError('cleanup: find', e);
+    steps.fail(e, 'Close');
+  } finally {
+    S.busy = false;
+  }
+}
+
+async function trashLeftovers(tokenP, files) {
+  S.busy = true;
+  const steps = progress(['Checking Google sign-in', `Moving 0 of ${files.length} to Drive trash`], 'Cleaning up…');
+  try {
+    await tokenP;
+    steps.next();
+    for (let i = 0; i < files.length; i += 1) {
+      steps.label(`Moving ${i + 1} of ${files.length} to Drive trash`);
+      await trashFile(files[i].id);
+    }
+    steps.next();
+    steps.done();
+    toast(`${files.length} leftover file${files.length === 1 ? '' : 's'} moved to Drive trash.`, 6000);
+  } catch (e) {
+    reportError('cleanup: trash', e);
+    steps.fail(e, 'Close');
   } finally {
     S.busy = false;
   }
@@ -1270,14 +1454,14 @@ async function rebuildAll(tokenP, items) {
       }
       const res = await buildAndUpload(rec, { photoBlob, photoChanged: false });
       updated.push(res.rec);
-      res.notes.forEach((n) => notes.push(`${pad3(rec.number)} ${rec.name_en}: ${n}`));
+      res.notes.forEach((n) => notes.push(`${rec.name_en}: ${n}`));
     }
     steps.next();
     await mutateCatalog((c) => {
       for (const r of updated) {
         if (!c.plants[r.id]) continue;
-        const { pdfId, signId, photoId, thumbId, url, signSize } = r;
-        Object.assign(c.plants[r.id], { pdfId, signId, photoId, thumbId, url, signSize, rebuiltAt: nowIso() });
+        const { pdfId, signId, photoId, thumbId, url, signSize, layout } = r;
+        Object.assign(c.plants[r.id], { pdfId, signId, photoId, thumbId, url, signSize, layout, rebuiltAt: nowIso() });
       }
     });
     steps.next();
@@ -1290,13 +1474,13 @@ async function rebuildAll(tokenP, items) {
       try {
         await mutateCatalog((c) => {
           for (const r of updated) {
-            if (c.plants[r.id]) Object.assign(c.plants[r.id], { pdfId: r.pdfId, signId: r.signId, photoId: r.photoId, thumbId: r.thumbId, url: r.url });
+            if (c.plants[r.id]) Object.assign(c.plants[r.id], { pdfId: r.pdfId, signId: r.signId, photoId: r.photoId, thumbId: r.thumbId, url: r.url, layout: r.layout });
           }
         });
       } catch { /* keep the original error */ }
     }
     reportError(`rebuild: ${steps.current()}`, e);
-    steps.fail(new Error(`${e.message} (${updated.length} of ${items.length} done; you can run “Rebuild all files” again).`), 'Back to settings');
+    steps.fail(new Error(`${e.message} (${updated.length} of ${items.length} done; you can run it again).`), 'Close');
   } finally {
     S.busy = false;
   }
@@ -1386,10 +1570,33 @@ function wire() {
   };
   $('#plant-list').onclick = (e) => {
     const b = e.target.closest('.tag[data-id]');
-    if (b) openSheet(b.dataset.id);
+    if (!b) return;
+    if (S.selecting) toggleSelected(b.dataset.id, b);
+    else openSheet(b.dataset.id);
+  };
+  $('#btn-select').onclick = startSelecting;
+  $('#select-cancel').onclick = stopSelecting;
+  $('#select-all').onclick = () => {
+    const visible = filteredPlants();
+    const allOn = visible.length > 0 && visible.every((p) => S.selected.has(p.id));
+    for (const p of visible) { if (allOn) S.selected.delete(p.id); else S.selected.add(p.id); }
+    renderList();
+  };
+  $('#select-delete').onclick = () => {
+    const recs = selectedPlants();
+    if (recs.length) confirmDelete(recs, () => stopSelecting());
+  };
+  $('#select-print').onclick = () => {
+    const recs = selectedPlants();
+    if (recs.length) printSignboards(ensureToken(), recs);
+  };
+  $('#layout-update').onclick = () => {
+    if (S.busy) return;
+    const old = plantsSorted().filter((p) => (p.layout || 1) < LAYOUT_VERSION);
+    if (old.length) rebuildAll(ensureToken(), old);
   };
   $('#btn-print').onclick = () => {
-    const items = filteredPlants().sort((a, b) => (a.number || 0) - (b.number || 0));
+    const items = filteredPlants().sort((a, b) => (a.number || 0) - (b.number || 0)); // in the order they were added
     printSignboards(ensureToken(), items);
   };
   $('#sort').onchange = (e) => {
@@ -1408,6 +1615,10 @@ function wire() {
   $('#sheet-share').onclick = () => {
     const p = S.catalog.plants[S.sheetId];
     if (p) shareLink(p);
+  };
+  $('#sheet-delete').onclick = () => {
+    const p = S.catalog.plants[S.sheetId];
+    if (p) confirmDelete([p], backToList);
   };
   $('#sheet-edit').onclick = () => {
     const p = S.catalog.plants[S.sheetId];
@@ -1430,16 +1641,21 @@ function wire() {
   $('#btn-back').onclick = leaveForm;
   $('#btn-cancel').onclick = leaveForm;
   $('#btn-example').onclick = fillExample;
-  $('#btn-delete').onclick = onDeleteTap;
+  $('#btn-delete').onclick = () => {
+    const rec = S.editing && (S.catalog.plants[S.editing.id] || S.editing);
+    if (rec) confirmDelete([rec], backToList);
+  };
 
   // Settings
   $('#settings-form').onsubmit = onSubmitSettings;
   $('#settings-back').onclick = () => { if (!popNav()) showList(); };
   $('#btn-rebuild').onclick = onRebuildTap;
+  $('#btn-cleanup').onclick = onCleanupTap;
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!$('#account-menu').hidden) closeMenu();
+    if (!$('#confirm').hidden) $('#confirm-cancel').click();
+    else if (!$('#account-menu').hidden) closeMenu();
     else if (!$('#sheet').hidden) closeSheet();
   });
   let resizeTimer = 0;
@@ -1454,7 +1670,7 @@ function wire() {
 
 function renderHeroBoard() {
   renderBoard($('#hero-board'), {
-    number: 1, name_pa: EXAMPLE_PLANT.name_pa, name_en: EXAMPLE_PLANT.name_en, scientific: EXAMPLE_PLANT.scientific,
+    name_pa: EXAMPLE_PLANT.name_pa, name_en: EXAMPLE_PLANT.name_en, scientific: EXAMPLE_PLANT.scientific,
     family: EXAMPLE_PLANT.family, type: EXAMPLE_PLANT.type,
   }, { qr: qrSrc('https://drive.google.com/file/d/example-areca-palm/view') });
 }

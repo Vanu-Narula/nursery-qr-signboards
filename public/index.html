@@ -88,6 +88,7 @@
           <p class="register-nursery" id="register-nursery"></p>
         </div>
         <div class="register-tools">
+          <button id="btn-select" class="btn btn-quiet" type="button">Select</button>
           <button id="btn-print" class="btn btn-quiet" type="button">Print signboards</button>
           <button id="btn-csv" class="btn btn-quiet" type="button">Export list</button>
         </div>
@@ -96,10 +97,14 @@
         <p>Add your nursery's name, so it prints on every PDF and signboard next to the department's name.</p>
         <button type="button" class="btn btn-small btn-quiet" id="nudge-settings">Set the nursery name</button>
       </div>
+      <div class="nudge" id="layout-nudge" hidden>
+        <p id="layout-nudge-text"></p>
+        <button type="button" class="btn btn-small btn-quiet" id="layout-update">Update them</button>
+      </div>
       <label class="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
         <span class="sr-only">Search plants</span>
-        <input id="search" type="search" placeholder="Search by name or number" autocomplete="off">
+        <input id="search" type="search" placeholder="Search by name" autocomplete="off">
       </label>
       <div class="filters" id="filters" role="group" aria-label="Filter by plant type"></div>
       <div class="list-bar" id="list-bar">
@@ -108,7 +113,7 @@
           <span class="sr-only">Sort plants</span>
           <select id="sort">
             <option value="new">Newest first</option>
-            <option value="number">By number</option>
+            <option value="old">Oldest first</option>
             <option value="az">A to Z</option>
           </select>
         </label>
@@ -134,7 +139,6 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>
           </button>
           <h1 id="form-title">New plant</h1>
-          <span id="form-number" class="no-stamp" hidden></span>
         </div>
 
         <button type="button" class="example-btn" id="btn-example">Try it with an example plant: Areca palm</button>
@@ -196,7 +200,7 @@
             <p id="form-warning" class="warning" hidden></p>
             <div class="danger-zone" id="danger" hidden>
               <button type="button" class="btn btn-danger btn-small" id="btn-delete">Delete this plant</button>
-              <p class="fine">Its files move to Drive trash, and its printed QR code stops working.</p>
+              <p class="fine">Its PDF, signboard and photo move to Drive trash, and its printed QR code stops working.</p>
             </div>
           </div>
         </div>
@@ -243,6 +247,12 @@
             Links and QR codes stay the same, so boards already printed keep working.</p>
           <button type="button" class="btn btn-quiet" id="btn-rebuild">Rebuild all files</button>
         </section>
+        <section class="rebuild">
+          <h2>Clean up leftover files</h2>
+          <p class="muted">If a save was interrupted, its photo, PDF or signboard can stay in Drive without a plant in the register.
+            This finds those files and moves them to Drive trash. Plants in the register are not touched.</p>
+          <button type="button" class="btn btn-quiet" id="btn-cleanup">Find leftover files</button>
+        </section>
       </form>
     </section>
   </main>
@@ -263,7 +273,6 @@
       <div class="sheet-grid">
         <div class="sheet-photo" id="sheet-photo"><img id="sheet-img" alt=""></div>
         <div class="sheet-info">
-          <span class="no-stamp" id="sheet-no"></span>
           <h2 class="sheet-pa" lang="pa" id="sheet-title"></h2>
           <p class="sheet-en" id="sheet-en"></p>
           <p class="sheet-sci" id="sheet-sci"></p>
@@ -275,11 +284,42 @@
         </div>
       </div>
       <ul class="notes" id="sheet-notes"></ul>
+      <button type="button" class="delete-link" id="sheet-delete">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 11v5M13.5 11v5"/></svg>
+        Delete this plant
+      </button>
       <div class="sheet-actions">
         <a class="btn btn-primary" id="sheet-pdf" target="_blank" rel="noopener">Open PDF</a>
         <button class="btn btn-quiet" type="button" id="sheet-sign">Download signboard</button>
         <button class="btn btn-quiet" type="button" id="sheet-share">Share link</button>
         <button class="btn btn-quiet" type="button" id="sheet-edit">Edit plant</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Selecting several plants -->
+  <div class="select-bar" id="select-bar" hidden>
+    <div class="select-row">
+      <button type="button" class="icon-btn" id="select-cancel" aria-label="Stop selecting">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <span class="select-count" id="select-count" aria-live="polite">Tap plants to select them</span>
+      <button type="button" class="link-btn" id="select-all">Select all</button>
+    </div>
+    <div class="select-row select-actions">
+      <button type="button" class="btn btn-quiet" id="select-print" disabled>Print signboards</button>
+      <button type="button" class="btn btn-danger-solid" id="select-delete" disabled>Delete</button>
+    </div>
+  </div>
+
+  <!-- Confirmation -->
+  <div class="overlay" id="confirm" hidden>
+    <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-quiet" id="confirm-cancel">Cancel</button>
+        <button type="button" class="btn btn-danger-solid" id="confirm-ok">Delete</button>
       </div>
     </div>
   </div>
