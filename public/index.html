@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Gurmukhi:wdth,wght@75..100,400..800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Noto+Serif+Gurmukhi:wght@400..700&display=swap">
   <link rel="stylesheet" href="/style.css">
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://accounts.google.com/gsi/client" async defer data-gsi onerror="this.remove()"></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -93,6 +93,10 @@
           <button id="btn-print" class="btn btn-quiet" type="button">Print signboards</button>
           <button id="btn-csv" class="btn btn-quiet" type="button">Export list</button>
         </div>
+      </div>
+      <div class="nudge outbox-bar" id="outbox-bar" hidden role="status" aria-live="polite">
+        <p id="outbox-text"></p>
+        <button type="button" class="btn btn-small btn-primary" id="outbox-upload" hidden>Upload now</button>
       </div>
       <div class="nudge" id="name-nudge" hidden>
         <p>Add your nursery's name, so it prints on every PDF and signboard next to the department's name.</p>
@@ -315,6 +319,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
       <p class="saved-banner" id="sheet-saved" hidden>Saved. Scan the QR code with another phone to see what visitors will see.</p>
+      <p class="pending-banner" id="sheet-pending" hidden>Saved on this phone and waiting to upload. Its PDF, QR code and signboard are made when the phone has signal.</p>
       <div class="sheet-grid">
         <div class="sheet-photo" id="sheet-photo"><img id="sheet-img" alt=""></div>
         <div class="sheet-info">

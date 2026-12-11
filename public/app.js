@@ -123,6 +123,11 @@ const S = {
   sheetId: null,
   lastSign: null,       // { id, blob, name } of the signboard just made
   justSavedId: null,
+  pending: new Map(),   // plants saved on this phone, waiting to upload: id -> outbox entry
+  offline: false,       // true while Google or the server can't be reached
+  syncing: false,
+  syncNote: '',
+  pendingUrls: new Map(), // id -> object URL of a waiting plant's photo
   thumbs: new Map(),    // Drive file id -> object URL
   photos: new Map(),
 };
@@ -310,6 +315,98 @@ function waitForGoogle(timeout = 15000) {
 }
 
 // --------------------------------------------------------------------------
+// Working without signal. The app's files are kept by the service worker
+// (sw.js); the last copy of the plant register is kept here; plants saved with
+// no signal wait in an outbox (IndexedDB, with their photo) and upload later.
+// --------------------------------------------------------------------------
+const OFFLINE_KEY = 'nqr-offline-copy';
+const CONFIG_KEY = 'nqr-config';
+
+const isNetworkError = (e) => Boolean(e && (e.network || e instanceof TypeError || e.name === 'TypeError'));
+const online = () => navigator.onLine !== false && !S.offline;
+
+function saveOfflineCopy() {
+  if (!S.catalog || !S.catalogId) return;
+  try {
+    localStorage.setItem(OFFLINE_KEY, JSON.stringify({
+      email: S.email, catalogId: S.catalogId, folders: S.folders, catalog: S.catalog, savedAt: nowIso(),
+    }));
+  } catch { /* storage full: the app still works online */ }
+}
+
+function loadOfflineCopy(email) {
+  try {
+    const c = JSON.parse(localStorage.getItem(OFFLINE_KEY) || 'null');
+    if (!c || !c.catalog || !c.catalogId) return null;
+    if (email && c.email && c.email !== email) return null;
+    return c;
+  } catch { return null; }
+}
+
+let dbPromise = null;
+function outboxDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open('nqr', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('outbox', { keyPath: 'id' });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+
+async function outboxTx(mode, fn) {
+  const db = await outboxDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('outbox', mode);
+    const out = fn(tx.objectStore('outbox'));
+    tx.oncomplete = () => resolve(out && 'result' in out ? out.result : undefined);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+const outboxAll = () => outboxTx('readonly', (st) => st.getAll());
+const outboxPut = (entry) => outboxTx('readwrite', (st) => st.put(entry));
+const outboxDelete = (id) => outboxTx('readwrite', (st) => st.delete(id));
+
+async function loadOutbox() {
+  try {
+    const all = await outboxAll();
+    S.pending = new Map(all.map((e) => [e.id, e]));
+  } catch {
+    S.pending = new Map(); // private mode or storage blocked: offline saving unavailable
+  }
+}
+
+// A plant from the register, or the newer copy waiting in the outbox.
+function getPlant(id) {
+  const e = S.pending.get(id);
+  if (e) return { ...e.rec, _pending: true };
+  return S.catalog?.plants[id] || null;
+}
+
+function allPlants() {
+  const out = { ...(S.catalog?.plants || {}) };
+  for (const [id, e] of S.pending) out[id] = { ...e.rec, _pending: true };
+  return Object.values(out);
+}
+const uploadedOnly = (list) => list.filter((p) => !p._pending);
+
+function pendingPhotoUrl(id) {
+  const e = S.pending.get(id);
+  if (!e?.photoBlob) return null;
+  if (!S.pendingUrls.has(id)) S.pendingUrls.set(id, URL.createObjectURL(e.photoBlob));
+  return S.pendingUrls.get(id);
+}
+
+function needsSignal(what) {
+  if (online()) return false;
+  toast(`${what} needs internet. You can keep adding plants; they upload when there's signal.`, 6000);
+  return true;
+}
+
+// --------------------------------------------------------------------------
 // Staying signed in. Google's sign-in tokens last one hour and can't be made
 // longer, so the app (1) keeps the token on this device until it expires, so a
 // page reload doesn't sign you out, and (2) quietly gets a new one on your next
@@ -339,6 +436,10 @@ function forgetToken() {
 
 function requestToken() {
   if (S.tokenPromise) return S.tokenPromise;
+  if (!S.tokenClient) {
+    loadGoogle();
+    return Promise.reject(new Error('Google sign-in needs internet. Plants you save now are kept on this phone and upload later.'));
+  }
   S.tokenPromise = new Promise((resolve, reject) => {
     S.tokenClient.callback = (resp) => {
       if (resp.error) return reject(new Error(resp.error_description || resp.error));
@@ -398,15 +499,21 @@ async function gfetch(url, opts = {}) {
   const tries = retry ? 3 : 1;
   for (let attempt = 1; ; attempt += 1) {
     let r;
+    // Weak signal can leave a request hanging; give up after a while so the
+    // save can be kept on the phone instead. Uploads get longer.
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), init.body && typeof init.body !== 'string' ? 180000 : 45000);
     try {
-      r = await fetch(url, { ...init, headers });
+      r = await fetch(url, { ...init, headers, signal: ctl.signal });
     } catch (netErr) {
+      clearTimeout(timer);
       if (attempt < tries) { await sleep(900 * attempt); continue; }
       const e = new Error('The connection to Google dropped. Check the internet connection and tap Save again. Nothing will be duplicated.');
       e.network = true;
       e.detail = String(netErr);
       throw e;
     }
+    clearTimeout(timer);
     if ((r.status === 429 || r.status >= 500) && attempt < tries) { await sleep(1200 * attempt); continue; }
     if (r.status === 401) {
       forgetToken();
@@ -563,6 +670,7 @@ async function mutateCatalog(change) {
     blob: new Blob([JSON.stringify(latest, null, 1)], { type: 'application/json' }),
   });
   S.catalog = latest;
+  saveOfflineCopy();
   renderBrand();
 }
 
@@ -596,11 +704,24 @@ async function setupDrive() {
 // Server calls (PDF generation)
 // --------------------------------------------------------------------------
 async function apiPdf(path, payload) {
-  const r = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${S.token}` },
-    body: JSON.stringify(payload),
-  });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 120000);
+  let r;
+  try {
+    r = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${S.token}` },
+      body: JSON.stringify(payload),
+      signal: ctl.signal,
+    });
+  } catch (netErr) {
+    const e = new Error('The connection dropped while making the PDF.');
+    e.network = true;
+    e.detail = String(netErr);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   if (!r.ok) {
     let msg = '';
     try {
@@ -645,6 +766,7 @@ async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {}, l
       rec.thumbId = th.id;
       if (S.thumbs.has(th.id)) URL.revokeObjectURL(S.thumbs.get(th.id));
       S.thumbs.set(th.id, URL.createObjectURL(thumb));
+      keepThumb(th.id, thumb);
     } catch (e) {
       if (e instanceof AuthError) throw e;
     }
@@ -809,7 +931,8 @@ function renderBrand() {
 }
 
 function plantsSorted() {
-  return Object.values(S.catalog.plants).sort((a, b) => (a.number || 0) - (b.number || 0));
+  const n = (p) => (p.number == null ? Number.MAX_SAFE_INTEGER : p.number);
+  return allPlants().sort((a, b) => n(a) - n(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
 function plantsForList() {
@@ -886,11 +1009,14 @@ function renderList() {
           <svg class="tag-leaf" viewBox="0 0 24 24"><path d="M12 21V11"/><path d="M12 13c0-5 3.5-8 8.5-8-.6 5.3-4 8-8.5 8Z"/><path d="M12 16.5c0-4-2.8-6.5-7-6.5.6 4.5 3.4 6.5 7 6.5Z"/></svg>
           <svg class="tag-tick" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
         </span>
-        <span class="tag-photo">${p.thumbId || p.photoId ? `<img alt="" data-file="${esc(p.thumbId || p.photoId)}">` : ''}</span>
+        <span class="tag-photo">${p._pending && pendingPhotoUrl(p.id)
+          ? `<img alt="" class="ready" src="${pendingPhotoUrl(p.id)}">`
+          : (p.thumbId || p.photoId ? `<img alt="" data-file="${esc(p.thumbId || p.photoId)}">` : '')}</span>
         <span class="tag-names">
           ${p.name_pa ? `<span class="tag-pa" lang="pa">${esc(p.name_pa)}</span>` : ''}
           <span class="tag-en">${esc(p.name_en)}</span>
           ${p.scientific ? `<span class="tag-sci">${esc(p.scientific)}</span>` : ''}
+          ${p._pending ? '<span class="tag-wait">Waiting to upload</span>' : ''}
         </span>
       </button>
     </li>`).join('');
@@ -898,9 +1024,10 @@ function renderList() {
   attachThumbs(list);
 
   // Plants whose PDF and signboard still carry the old printed number.
-  const old = all.filter((p) => (p.layout || 1) < LAYOUT_VERSION);
-  const stale = all.filter((p) => (p.layout || 1) >= LAYOUT_VERSION && signIsStale(p));
-  $('#layout-nudge').hidden = (!old.length && !stale.length) || S.selecting;
+  const up = uploadedOnly(all);
+  const old = up.filter((p) => (p.layout || 1) < LAYOUT_VERSION);
+  const stale = up.filter((p) => (p.layout || 1) >= LAYOUT_VERSION && signIsStale(p));
+  $('#layout-nudge').hidden = (!old.length && !stale.length) || S.selecting || !online();
   if (old.length) {
     $('#layout-nudge-text').textContent = old.length === 1
       ? '1 plant still has the old number printed on its PDF and signboard.'
@@ -912,6 +1039,7 @@ function renderList() {
   }
   $('#btn-select').disabled = all.length === 0;
   renderSelectBar();
+  renderOutboxBar();
 }
 
 // Thumbnails load from Drive as they scroll into view, four at a time.
@@ -945,12 +1073,57 @@ function pumpThumbs() {
   }
 }
 
+// Small photos are kept on the phone (Cache Storage) so the list has pictures without signal.
+const THUMB_CACHE = 'nqr-thumbs';
+const thumbKey = (id) => `/__nqr-thumb/${id}`;
+async function keepThumb(id, blob) {
+  if (!('caches' in window) || !id || !blob) return;
+  try { await (await caches.open(THUMB_CACHE)).put(thumbKey(id), new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } })); } catch { /* storage full */ }
+}
+
+// While there is good signal, quietly save the small photos the list has not shown yet.
+async function keepAllThumbs() {
+  if (S.keepingThumbs || !('caches' in window) || !S.catalog) return;
+  const net = navigator.connection;
+  if (net && (net.saveData || /(^|-)2g$/.test(net.effectiveType || ''))) return;
+  S.keepingThumbs = true;
+  try {
+    const cache = await caches.open(THUMB_CACHE);
+    for (const p of uploadedOnly(plantsSorted())) {
+      if (!p.thumbId || !online() || !tokenFresh() || document.visibilityState === 'hidden') continue;
+      if (await cache.match(thumbKey(p.thumbId))) continue;
+      try {
+        await keepThumb(p.thumbId, await driveBlob(p.thumbId));
+      } catch (e) {
+        if (e instanceof AuthError || isNetworkError(e)) break;
+      }
+      await sleep(150);
+    }
+  } catch { /* best effort */ } finally {
+    S.keepingThumbs = false;
+  }
+}
+
 async function blobUrl(id, cache) {
   if (!id) return null;
   if (cache.has(id)) return cache.get(id);
-  if (!S.token || Date.now() > S.tokenExp) return null;
+  const keep = cache === S.thumbs && 'caches' in window;
+  const key = thumbKey(id);
+  if (keep) {
+    try {
+      const hit = await (await caches.open(THUMB_CACHE)).match(key);
+      if (hit) {
+        const url = URL.createObjectURL(await hit.blob());
+        cache.set(id, url);
+        return url;
+      }
+    } catch { /* no cache storage */ }
+  }
+  if (!S.token || Date.now() > S.tokenExp || !online()) return null;
   try {
-    const url = URL.createObjectURL(await driveBlob(id));
+    const blob = await driveBlob(id);
+    if (keep) await keepThumb(id, blob);
+    const url = URL.createObjectURL(blob);
     cache.set(id, url);
     return url;
   } catch {
@@ -991,7 +1164,14 @@ async function downloadSignboard(tokenP, rec) {
   }
 }
 
-async function printSignboards(tokenP, items) {
+async function printSignboards(tokenP, all) {
+  const items = uploadedOnly(all);
+  const waiting = all.length - items.length;
+  if (!items.length) {
+    toast(waiting ? 'These plants are still waiting to upload. Their signboards can be printed once they have uploaded.' : 'There are no signboards to print.', 6000);
+    return;
+  }
+  if (waiting) toast(`${waiting} plant${waiting === 1 ? ' is' : 's are'} still waiting to upload and left out.`, 6000);
   try {
     await tokenP;
     const size = currentSize();
@@ -1038,8 +1218,10 @@ function exportCsv() {
 // Plant detail sheet
 // --------------------------------------------------------------------------
 function openSheet(id, { saved = false, notes = [] } = {}) {
-  const p = S.catalog.plants[id];
+  const p = getPlant(id);
   if (!p) return;
+  $('#sheet').classList.toggle('is-pending', Boolean(p._pending));
+  $('#sheet-pending').hidden = !p._pending;
   S.sheetId = id;
   const url = plantUrl(p);
   $('#sheet-saved').hidden = !saved;
@@ -1062,8 +1244,11 @@ function openSheet(id, { saved = false, notes = [] } = {}) {
   const img = $('#sheet-img');
   img.removeAttribute('src');
   box.classList.toggle('no-photo', !(p.photoId || p.thumbId));
-  if (p.thumbId && S.thumbs.has(p.thumbId)) img.src = S.thumbs.get(p.thumbId);
-  if (p.photoId) {
+  if (p._pending && pendingPhotoUrl(id)) {
+    box.classList.remove('no-photo');
+    img.src = pendingPhotoUrl(id);
+  } else if (p.thumbId && S.thumbs.has(p.thumbId)) img.src = S.thumbs.get(p.thumbId);
+  if (p.photoId && !(p._pending && pendingPhotoUrl(id))) {
     blobUrl(p.photoId, S.photos).then((u) => { if (u && S.sheetId === id) img.src = u; });
   }
 
@@ -1202,12 +1387,17 @@ function openForm(rec, { noPush = false } = {}) {
   $('#form-title').textContent = rec ? 'Edit plant' : 'New plant';
   $('#danger').hidden = !rec;
   $('#btn-example').hidden = Boolean(rec);
-  $('#btn-save').textContent = rec ? 'Save changes' : 'Save and make PDF';
+  $('#btn-save').textContent = !online() ? 'Save on this phone' : (rec ? 'Save changes' : 'Save and make PDF');
   $('#form-warning').hidden = true;
   setPhotoPreview(null);
 
-  if (rec?.photoId) {
-    $('.photo-empty-text').textContent = 'Loading photo…';
+  const waiting = rec ? S.pending.get(rec.id) : null;
+  if (waiting?.photoBlob) {
+    // Still on this phone: use its own photo, and keep it marked as new if it was.
+    S.photo = { blob: waiting.photoBlob, changed: Boolean(waiting.photoChanged) };
+    setPhotoPreview(waiting.photoBlob);
+  } else if (rec?.photoId) {
+    $('.photo-empty-text').textContent = online() ? 'Loading photo…' : 'The photo is in Drive and shows when there is signal.';
     const id = rec.photoId;
     S.photoLoading = driveBlob(id)
       .then((blob) => {
@@ -1269,9 +1459,9 @@ async function restoreFormDraft() {
   try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch { d = null; }
   if (!d) return;
   if (!d.fields || Date.now() - (d.at || 0) > DRAFT_MAX_AGE) { clearFormDraft(); return; }
-  const rec = d.editingId ? S.catalog.plants[d.editingId] : null;
+  const rec = d.editingId ? getPlant(d.editingId) : null;
   if (d.editingId && !rec) { clearFormDraft(); return; }
-  if (!rec && d.saving && S.catalog.plants[d.saving.id]) { clearFormDraft(); return; } // that save did finish
+  if (!rec && d.saving && getPlant(d.saving.id)) { clearFormDraft(); return; } // that save did finish
   openForm(rec);
   const form = $('#plant-form');
   for (const f of PLANT_FIELDS) {
@@ -1357,8 +1547,58 @@ function onSubmitPlant(ev) {
     $('#form-warning').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
+  // No signal (or the app was opened without it): keep the plant on the phone.
+  if (!online() || !S.tokenClient) {
+    queueSave(data);
+    return;
+  }
   const tokenP = ensureToken(); // must run inside the tap
   savePlant(tokenP, data);
+}
+
+// Keep a plant on this phone until there is signal. Its photo is stored with it.
+async function queueSave(data, { reason = 'offline' } = {}) {
+  const existing = S.editing;
+  const before = existing ? S.pending.get(existing.id) : null;
+  const base = before ? before.rec : (existing || S.draft?.rec || {});
+  const id = existing?.id || S.draft?.id || newId();
+  const rec = {
+    ...base,
+    ...data,
+    id,
+    number: base.number ?? S.draft?.number ?? null,
+    createdAt: base.createdAt || nowIso(),
+    updatedAt: nowIso(),
+  };
+  if (S.photoLoading) { try { await S.photoLoading; } catch { /* keep the old photo */ } }
+  const photoChanged = Boolean(S.photo?.changed) || Boolean(before?.photoChanged);
+  const photoBlob = S.photo?.changed ? S.photo.blob : (before?.photoBlob || null);
+  const entry = {
+    id, rec, photoBlob, photoChanged,
+    isNew: before ? before.isNew : !existing,
+    partial: Boolean(S.draft) || Boolean(before?.partial), // some files may already be in Drive
+    email: S.email || '',
+    queuedAt: before?.queuedAt || nowIso(),
+    lastError: '',
+  };
+  try {
+    await outboxPut(entry);
+  } catch {
+    toast('This phone could not store the plant (storage is full or blocked). Connect to the internet and tap Save again.', 9000);
+    return;
+  }
+  if (S.pendingUrls.has(id)) { URL.revokeObjectURL(S.pendingUrls.get(id)); S.pendingUrls.delete(id); }
+  S.pending.set(id, entry);
+  S.dirty = false;
+  S.draft = null;
+  clearFormDraft();
+  S.editing = getPlant(id);
+  S.justSavedId = id;
+  showList();
+  const n = S.pending.size;
+  toast(reason === 'dropped'
+    ? 'The signal dropped, so the plant is saved on this phone. It will upload when there is signal.'
+    : `Saved on this phone. ${n === 1 ? 'It uploads' : `${n} plants upload`} when there is signal.`, 7000);
 }
 
 async function savePlant(tokenP, data) {
@@ -1387,6 +1627,8 @@ async function savePlant(tokenP, data) {
     if (!existing) {
       for (const k of ['photoId', 'thumbId', 'pdfId', 'url', 'signId']) if (prev[k]) rec[k] = prev[k];
     }
+    delete rec._pending;
+    const waiting = S.pending.get(rec.id);
     S.draft = { id: rec.id, number, rec };
     saveFormDraft();
     if (S.photoLoading) await S.photoLoading;
@@ -1395,13 +1637,14 @@ async function savePlant(tokenP, data) {
       photoBlob: S.photo?.blob || null,
       photoChanged: Boolean(S.photo?.changed),
       step: () => steps.next(),
-      lookup: retrying,
+      lookup: retrying || Boolean(waiting),
     });
 
     await mutateCatalog((c) => {
       c.plants[result.rec.id] = result.rec;
       c.nextNumber = Math.max(c.nextNumber, number + 1);
     });
+    if (waiting) await discardWaiting([result.rec.id]);
     steps.next();
     S.dirty = false;
     S.draft = null;
@@ -1414,11 +1657,157 @@ async function savePlant(tokenP, data) {
     if (navDepth === 0) pushNav();
     openSheet(result.rec.id, { saved: true, notes: result.notes });
   } catch (e) {
+    if (isNetworkError(e)) {
+      steps.done();
+      S.busy = false;
+      S.offline = true;
+      await queueSave(data, { reason: 'dropped' });
+      return;
+    }
     reportError(`save: ${steps.current()}`, e, { plant: S.draft?.id || S.editing?.id || '' });
     steps.fail(e);
   } finally {
     S.busy = false;
   }
+}
+
+// --------------------------------------------------------------------------
+// Uploading the outbox when there is signal again
+// --------------------------------------------------------------------------
+const tokenFresh = () => Boolean(S.token) && Date.now() < S.tokenExp - 2 * 60 * 1000;
+
+async function syncOutbox() {
+  if (S.syncing || !S.pending.size || !S.catalogId) { renderOutboxBar(); return; }
+  if (navigator.onLine === false || !tokenFresh()) { renderOutboxBar(); return; }
+  const mine = [...S.pending.values()].filter((e) => !e.email || !S.email || e.email === S.email);
+  if (!mine.length) { renderOutboxBar(); return; }
+  S.syncing = true;
+  S.syncNote = '';
+  let done = 0;
+  const failed = [];
+  try {
+    S.catalog = await fetchCatalog(); // pick up changes made on other phones meanwhile
+    S.offline = false;
+    saveOfflineCopy();
+    for (const entry of mine) {
+      S.syncNote = `Uploading ${done + failed.length + 1} of ${mine.length}: ${entry.rec.name_en}`;
+      renderOutboxBar();
+      try {
+        const rec = { ...entry.rec };
+        if (rec.number == null) rec.number = (await fetchCatalog()).nextNumber;
+        let photoBlob = entry.photoBlob;
+        let photoChanged = entry.photoChanged;
+        if (!photoBlob && rec.photoId) {
+          // Edited without signal, so its photo never loaded: use the one in Drive.
+          try { photoBlob = await driveBlob(rec.photoId); photoChanged = false; } catch (e) { if (e instanceof AuthError || isNetworkError(e)) throw e; }
+        }
+        const res = await buildAndUpload(rec, { photoBlob, photoChanged, lookup: true });
+        await mutateCatalog((c) => {
+          c.plants[res.rec.id] = res.rec;
+          c.nextNumber = Math.max(c.nextNumber, rec.number + 1);
+        });
+        await outboxDelete(entry.id);
+        S.pending.delete(entry.id);
+        if (S.pendingUrls.has(entry.id)) { URL.revokeObjectURL(S.pendingUrls.get(entry.id)); S.pendingUrls.delete(entry.id); }
+        done += 1;
+        if (S.sheetId === entry.id && !$('#sheet').hidden) openSheet(entry.id, { saved: true });
+      } catch (e) {
+        if (e instanceof AuthError || isNetworkError(e)) throw e;
+        entry.lastError = e.message;
+        try { await outboxPut(entry); } catch { /* keep going */ }
+        failed.push(`${entry.rec.name_en}: ${e.message}`);
+        reportError('upload waiting plant', e, { plant: entry.rec.name_en });
+      }
+      if (S.view === 'list') renderList();
+    }
+  } catch (e) {
+    if (isNetworkError(e)) S.offline = true;
+    else if (!(e instanceof AuthError)) reportError('upload waiting plants', e, { count: done });
+  } finally {
+    S.syncing = false;
+    S.syncNote = '';
+    if (S.view === 'list') renderList(); else renderOutboxBar();
+  }
+  if (done) toast(`${done} plant${done === 1 ? '' : 's'} uploaded: PDF${done === 1 ? '' : 's'}, QR code${done === 1 ? '' : 's'} and signboard${done === 1 ? '' : 's'} are ready.`, 7000);
+  if (failed.length) toast(`Could not upload: ${failed.join('; ')}`, 12000);
+}
+
+// The bar above the plant list: what is waiting, and what will happen next.
+function renderOutboxBar() {
+  const bar = $('#outbox-bar');
+  if (!bar) return;
+  const n = S.pending.size;
+  const noSignal = !online();
+  const btn = $('#outbox-upload');
+  btn.hidden = true;
+  let text = '';
+  if (S.syncing) {
+    text = S.syncNote || 'Uploading plants saved on this phone…';
+  } else if (noSignal && n) {
+    text = `No signal. ${n} plant${n === 1 ? ' is' : 's are'} saved on this phone and will upload when there is signal.`;
+  } else if (noSignal) {
+    text = 'No signal. You can still add plants: they are kept on this phone and upload later.';
+  } else if (n) {
+    const err = [...S.pending.values()].find((e) => e.lastError);
+    text = err
+      ? `${n} plant${n === 1 ? ' is' : 's are'} waiting to upload. Last try: ${err.lastError}`
+      : `${n} plant${n === 1 ? ' is' : 's are'} waiting to upload.`;
+    btn.hidden = false;
+    btn.textContent = n === 1 ? 'Upload it now' : `Upload ${n} now`;
+  }
+  if (noSignal && !S.syncing && navigator.onLine !== false) {
+    // The phone shows a connection but Google could not be reached: let them try again.
+    btn.hidden = false;
+    btn.textContent = 'Try again';
+  }
+  bar.hidden = !text;
+  bar.classList.toggle('is-offline', noSignal);
+  bar.classList.toggle('is-busy', S.syncing);
+  $('#outbox-text').textContent = text;
+  document.body.classList.toggle('is-offline', noSignal);
+  const save = $('#btn-save');
+  if (save) save.textContent = noSignal ? 'Save on this phone' : (S.editing ? 'Save changes' : 'Save and make PDF');
+}
+
+function onUploadTap() {
+  if (S.syncing) return;
+  if (navigator.onLine === false) { toast('There is still no signal.'); return; }
+  S.offline = false;
+  renderOutboxBar();
+  if (!S.tokenClient) { toast('Google sign-in is still loading. Try again in a moment.'); loadGoogle(); return; }
+  ensureToken().then(reconnect).catch((e) => toast(e.message, 7000));
+}
+
+// Signal is back (or may be): refresh the register, then upload what is waiting.
+async function reconnect() {
+  if (!S.folders.root || !S.catalogId) { afterSignIn(); return; }
+  if (S.pending.size) { await syncOutbox(); return; }
+  try {
+    S.catalog = await fetchCatalog();
+    S.offline = false;
+    saveOfflineCopy();
+  } catch (e) {
+    if (isNetworkError(e)) S.offline = true;
+    toast(e.message, 7000);
+  }
+  if (S.view === 'list') renderList(); else renderOutboxBar();
+}
+
+// While the app thinks there is no signal but the phone says it is connected,
+// check every so often whether Google answers again.
+async function probeConnection() {
+  if (!S.offline || navigator.onLine === false || S.syncing || S.busy || !tokenFresh() || !S.catalogId) return;
+  if (document.visibilityState === 'hidden') return;
+  try {
+    S.catalog = await fetchCatalog();
+  } catch {
+    return;
+  }
+  S.offline = false;
+  saveOfflineCopy();
+  loadGoogle();
+  if (S.pending.size) syncOutbox();
+  else if (S.view === 'list') renderList(); else renderOutboxBar();
 }
 
 // --------------------------------------------------------------------------
@@ -1695,7 +2084,7 @@ async function onImportFile(input) {
     toast(e.message, 7000);
     return;
   }
-  const have = new Set(Object.values(S.catalog.plants).flatMap((p) => [plantKey(p), (p.name_en || '').trim().toLowerCase()]));
+  const have = new Set(allPlants().flatMap((p) => [plantKey(p), (p.name_en || '').trim().toLowerCase()]));
   const fresh = [];
   for (const it of items) {
     const k = plantKey(it);
@@ -1821,7 +2210,36 @@ async function importPlants(tokenP, items) {
 
 const plantLabel = (p) => [p.name_en, p.name_pa].filter(Boolean).join(' / ') || 'this plant';
 
+async function discardWaiting(ids) {
+  for (const id of ids) {
+    try { await outboxDelete(id); } catch { /* already gone */ }
+    S.pending.delete(id);
+    if (S.pendingUrls.has(id)) { URL.revokeObjectURL(S.pendingUrls.get(id)); S.pendingUrls.delete(id); }
+    S.selected.delete(id);
+  }
+}
+
 function confirmDelete(recs, after) {
+  // Plants that were never uploaded live only on this phone and can go without signal.
+  const localOnly = recs.filter((r) => r._pending && S.pending.get(r.id)?.isNew);
+  const remote = recs.filter((r) => !localOnly.includes(r));
+  if (remote.length && needsSignal('Deleting a plant that is already in Google Drive')) return;
+  if (!remote.length) {
+    const one = localOnly.length === 1;
+    askConfirm({
+      title: one ? `Delete ${plantLabel(localOnly[0])}?` : `Delete ${localOnly.length} plants?`,
+      body: one ? 'It has not been uploaded yet, so it is only on this phone.' : 'They have not been uploaded yet, so they are only on this phone.',
+      ok: one ? 'Delete plant' : `Delete ${localOnly.length} plants`,
+      onConfirm: async () => {
+        await discardWaiting(localOnly.map((r) => r.id));
+        S.dirty = false;
+        after();
+        renderList();
+        toast(one ? `${plantLabel(localOnly[0])} deleted from this phone.` : `${localOnly.length} plants deleted from this phone.`);
+      },
+    });
+    return;
+  }
   const one = recs.length === 1;
   askConfirm({
     title: one ? `Delete ${plantLabel(recs[0])}?` : `Delete ${recs.length} plants?`,
@@ -1830,7 +2248,10 @@ function confirmDelete(recs, after) {
       : 'Their PDFs, signboards and photos move to Google Drive trash, where you can restore them for 30 days.')
       + (one ? '\nIf its signboard is already printed, its QR code will stop working.' : '\nPrinted signboards for these plants will stop working.'),
     ok: one ? 'Delete plant' : `Delete ${recs.length} plants`,
-    onConfirm: () => deletePlants(ensureToken(), recs, after),
+    onConfirm: () => {
+      const tokenP = ensureToken();
+      discardWaiting(localOnly.map((r) => r.id)).then(() => deletePlants(tokenP, remote, after));
+    },
   });
 }
 
@@ -1853,6 +2274,7 @@ async function deletePlants(tokenP, recs, after = () => {}) {
     }
     steps.next();
     await mutateCatalog((c) => { for (const id of done) delete c.plants[id]; });
+    await discardWaiting(done.filter((id) => S.pending.has(id)));
     steps.next();
     steps.done();
     S.busy = false;
@@ -1941,7 +2363,7 @@ async function listAppFiles() {
 }
 
 function onCleanupTap() {
-  if (S.busy) return;
+  if (S.busy || needsSignal('Cleaning up Drive')) return;
   findLeftovers(ensureToken());
 }
 
@@ -2042,6 +2464,7 @@ function renderTemplatePicker() {
 
 function onSubmitSettings(ev) {
   ev.preventDefault();
+  if (needsSignal('Saving settings')) return;
   const form = $('#settings-form');
   const next = {};
   for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) next[k] = form.elements[k].value.trim();
@@ -2073,8 +2496,8 @@ function onSubmitSettings(ev) {
 }
 
 function onRebuildTap() {
-  if (S.busy) return;
-  const items = plantsSorted();
+  if (S.busy || needsSignal('Rebuilding files')) return;
+  const items = uploadedOnly(plantsSorted());
   if (!items.length) { toast('There are no plants yet.'); return; }
   const tokenP = ensureToken();
   rebuildAll(tokenP, items);
@@ -2188,32 +2611,96 @@ function closeMenu() {
 // --------------------------------------------------------------------------
 // Start-up and wiring
 // --------------------------------------------------------------------------
+function setAccountUi() {
+  $('#account-email').textContent = S.email ? `Signed in as ${S.email}` : 'Signed in';
+  $('#account-initial').textContent = (S.email || 'U').charAt(0).toUpperCase();
+  if (S.folders.root) $('#menu-drive').href = `https://drive.google.com/drive/folders/${S.folders.root}`;
+  $('#account').hidden = false;
+}
+
+// Show the register straight away from the copy kept on this phone.
+function openFromCopy(copy) {
+  S.catalog = normalizeCatalog(copy.catalog);
+  S.catalogId = copy.catalogId;
+  S.folders = copy.folders || {};
+  if (!S.email) S.email = copy.email || '';
+  setAccountUi();
+  showList();
+  if (!S.draftChecked) { S.draftChecked = true; restoreFormDraft(); }
+}
+
 async function afterSignIn() {
-  loading('Opening your Google Drive folder…');
+  const copy = loadOfflineCopy(S.email);
+  const shownFromCopy = Boolean(copy) && S.view !== 'list';
+  if (copy && S.view !== 'list') openFromCopy(copy); else if (!copy) loading('Opening your Google Drive folder…');
   try {
     try {
       const info = await (await gfetch('https://www.googleapis.com/oauth2/v3/userinfo')).json();
       S.email = info.email || '';
       saveSession();
-    } catch (e) { if (e instanceof AuthError) throw e; }
+    } catch (e) { if (e instanceof AuthError || isNetworkError(e)) throw e; }
     await setupDrive();
-    $('#account-email').textContent = S.email ? `Signed in as ${S.email}` : 'Signed in';
-    $('#account-initial').textContent = (S.email || 'U').charAt(0).toUpperCase();
-    $('#menu-drive').href = `https://drive.google.com/drive/folders/${S.folders.root}`;
-    $('#account').hidden = false;
-    showList();
-    restoreFormDraft();
+    S.offline = false;
+    saveOfflineCopy();
+    setAccountUi();
+    if (S.view === 'list' || !shownFromCopy) showList(); else renderOutboxBar();
+    if (!S.draftChecked) { S.draftChecked = true; restoreFormDraft(); }
+    await syncOutbox();
+    setTimeout(keepAllThumbs, 4000);
   } catch (e) {
     if (e instanceof AuthError) {
-      // A remembered sign-in that Google no longer accepts: just ask again.
+      // A remembered sign-in that Google no longer accepts.
+      // Google answered, so there is signal: one tap signs back in. Someone in
+      // the middle of typing a plant keeps going; Save asks them to sign in.
       forgetToken();
+      if (S.catalog && S.view === 'form') { renderOutboxBar(); return; }
       showSignin();
+      return;
+    }
+    if (isNetworkError(e) && S.catalog) {
+      S.offline = true;
+      renderOutboxBar();
       return;
     }
     reportError('sign in / open Drive folder', e);
     showSignin();
     toast(e.message, 8000);
   }
+}
+
+// Google's sign-in script can't load without signal; load it once there is.
+function loadGoogle() {
+  if (window.google?.accounts?.oauth2) { initGoogle(); return; }
+  if (document.querySelector('script[data-gsi]')) return;
+  const el = document.createElement('script');
+  el.src = 'https://accounts.google.com/gsi/client';
+  el.async = true;
+  el.dataset.gsi = '1';
+  el.onload = initGoogle;
+  el.onerror = () => el.remove();
+  document.head.append(el);
+}
+
+function initGoogle() {
+  if (S.tokenClient || !window.google?.accounts?.oauth2 || !S.clientId) return;
+  S.tokenClient = google.accounts.oauth2.initTokenClient({ client_id: S.clientId, scope: SCOPES, callback: () => {} });
+}
+
+function onConnectionChange() {
+  if (navigator.onLine === false) {
+    S.offline = true;
+    renderOutboxBar();
+    return;
+  }
+  S.offline = false;
+  loadGoogle();
+  renderOutboxBar();
+  // Give a fresh connection a moment, then refresh the register and send what is waiting.
+  setTimeout(() => {
+    if (navigator.onLine === false || !S.catalog) return;
+    if (tokenFresh()) reconnect();
+    if (S.view === 'list') renderList();
+  }, 1500);
 }
 
 function showSignin() {
@@ -2230,10 +2717,13 @@ function signOut() {
   for (const u of S.photos.values()) URL.revokeObjectURL(u);
   S.thumbs.clear();
   S.photos.clear();
+  if ('caches' in window) caches.delete(THUMB_CACHE).catch(() => {});
   Object.assign(S, { email: '', folders: {}, catalogId: '', catalog: null, editing: null });
   forgetToken();
   clearFormDraft();
-  try { localStorage.removeItem(EMAIL_KEY); } catch { /* ignore */ }
+  // The register copy goes; plants still waiting to upload stay, and upload
+  // when the same account signs in again.
+  try { localStorage.removeItem(EMAIL_KEY); localStorage.removeItem(OFFLINE_KEY); } catch { /* ignore */ }
   $('#account').hidden = true;
   renderBrand();
   showSignin();
@@ -2244,6 +2734,7 @@ function wire() {
   renderUseChips();
 
   document.addEventListener('click', renewOnTap, true);
+  $('#outbox-upload').onclick = onUploadTap;
   $('#btn-signin').onclick = () => {
     ensureToken().then(afterSignIn).catch((e) => toast(e.message, 7000));
   };
@@ -2294,18 +2785,20 @@ function wire() {
     if (recs.length) confirmDelete(recs, () => stopSelecting());
   };
   $('#select-print').onclick = () => {
+    if (needsSignal('Printing signboards')) return;
     const recs = selectedPlants();
     if (recs.length) printSignboards(ensureToken(), recs);
   };
   $('#layout-update').onclick = () => {
-    if (S.busy) return;
-    const all = plantsSorted();
+    if (S.busy || needsSignal('Updating signboards')) return;
+    const all = uploadedOnly(plantsSorted());
     const old = all.filter((p) => (p.layout || 1) < LAYOUT_VERSION);
     if (old.length) { rebuildAll(ensureToken(), old); return; }
     const stale = all.filter(signIsStale);
     if (stale.length) rebuildSigns(ensureToken(), stale);
   };
   $('#btn-print').onclick = () => {
+    if (needsSignal('Printing signboards')) return;
     const items = filteredPlants().sort((a, b) => (a.number || 0) - (b.number || 0)); // in the order they were added
     printSignboards(ensureToken(), items);
   };
@@ -2319,19 +2812,20 @@ function wire() {
   // Sheet
   $('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
   $('#sheet-sign').onclick = () => {
-    const p = S.catalog.plants[S.sheetId];
-    if (p) downloadSignboard(ensureToken(), p);
+    const p = getPlant(S.sheetId);
+    if (!p || needsSignal('Downloading the signboard')) return;
+    downloadSignboard(ensureToken(), p);
   };
   $('#sheet-share').onclick = () => {
-    const p = S.catalog.plants[S.sheetId];
+    const p = getPlant(S.sheetId);
     if (p) shareLink(p);
   };
   $('#sheet-delete').onclick = () => {
-    const p = S.catalog.plants[S.sheetId];
+    const p = getPlant(S.sheetId);
     if (p) confirmDelete([p], backToList);
   };
   $('#sheet-edit').onclick = () => {
-    const p = S.catalog.plants[S.sheetId];
+    const p = getPlant(S.sheetId);
     if (!p) return;
     S.pendingStamp = null;
     hideSheet();
@@ -2369,7 +2863,7 @@ function wire() {
     };
   }
   $('#btn-delete').onclick = () => {
-    const rec = S.editing && (S.catalog.plants[S.editing.id] || S.editing);
+    const rec = S.editing && (getPlant(S.editing.id) || S.editing);
     if (rec) confirmDelete([rec], backToList);
   };
 
@@ -2384,7 +2878,7 @@ function wire() {
   $('#settings-back').onclick = () => { if (!popNav()) showList(); };
   $('#btn-rebuild').onclick = onRebuildTap;
   $('#btn-cleanup').onclick = onCleanupTap;
-  $('#btn-import').onclick = () => { if (!S.busy) $('#in-import').click(); };
+  $('#btn-import').onclick = () => { if (!S.busy && !needsSignal('Adding plants from a spreadsheet')) $('#in-import').click(); };
   $('#in-import').onchange = (e) => onImportFile(e.target);
 
   document.addEventListener('keydown', (e) => {
@@ -2414,35 +2908,45 @@ async function init() {
   wire();
   renderHeroBoard();
   loading('Loading…');
-  let cfg;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  await loadOutbox();
+  let cfg = null;
   try {
     cfg = await (await fetch('/api/config', { cache: 'no-store' })).json();
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg)); } catch { /* private mode */ }
   } catch {
-    $('#setup-text').textContent = 'Could not reach the app server. Check the internet connection and reload the page.';
+    try { cfg = JSON.parse(localStorage.getItem(CONFIG_KEY) || 'null'); } catch { cfg = null; }
+  }
+  if (!cfg) {
+    $('#setup-text').textContent = 'Could not reach the app server. Check the internet connection and reload the page. (Open the app once with internet; after that it also opens without signal.)';
     show('setup');
     return;
   }
   S.clientId = cfg.googleClientId;
   if (!S.clientId) { show('setup'); return; }
-  try {
-    await waitForGoogle();
-  } catch (e) {
-    $('#setup-text').textContent = e.message;
-    show('setup');
-    return;
-  }
-  S.tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: S.clientId,
-    scope: SCOPES,
-    callback: () => {},
+  const googleReady = await waitForGoogle(navigator.onLine === false ? 300 : 12000).then(() => true, () => false);
+  if (googleReady) initGoogle();
+  window.addEventListener('online', onConnectionChange);
+  window.addEventListener('offline', onConnectionChange);
+  setInterval(probeConnection, 45000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine !== false && S.pending.size && tokenFresh()) syncOutbox();
   });
   renderHeroBoard();
   const saved = loadSession();
   S.email = saved.email;
+  const copy = loadOfflineCopy(S.email);
   if (saved.token && saved.exp - Date.now() > 2 * 60 * 1000) {
     S.token = saved.token;
     S.tokenExp = saved.exp;
+    if (navigator.onLine === false && copy) { S.offline = true; openFromCopy(copy); return; }
     afterSignIn();
+    return;
+  }
+  // No valid sign-in. Without signal (or without Google's script), work from the copy on this phone.
+  if (copy && (navigator.onLine === false || !googleReady)) {
+    S.offline = true;
+    openFromCopy(copy);
     return;
   }
   showSignin();

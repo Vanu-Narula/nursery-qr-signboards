@@ -691,3 +691,14 @@ body.has-select-bar .toast { bottom: calc(max(12px, env(safe-area-inset-bottom))
 .filter-use.use-ornamental::before { background: #a82a68; }
 .filter-use.use-timber::before { background: #7c4c22; }
 .photo-credit { margin: 6px 2px 0; font-size: var(--step--1); color: var(--ink-2); line-height: 1.4; }
+
+/* Working without signal */
+.outbox-bar { border-color: #c9d8c2; background: #f2f7ee; }
+.outbox-bar.is-offline { background: #fff6dc; border-color: #ecd58a; }
+.outbox-bar.is-offline p::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #c48a00; margin-right: 8px; vertical-align: 1px; }
+.outbox-bar.is-busy p::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border-radius: 50%; border: 2px solid var(--neem); border-right-color: transparent; animation: nqr-spin .9s linear infinite; }
+@keyframes nqr-spin { to { transform: rotate(360deg); } }
+.tag-wait { display: inline-block; margin-top: 4px; font-size: .78rem; font-weight: 700; color: #7a5600; background: #fff1c2; border-radius: 99px; padding: 2px 8px; align-self: flex-start; }
+.pending-banner { margin: 0 40px 14px 0; background: #fff6dc; color: #5c4300; border-left: 4px solid #c48a00; padding: 10px 14px; border-radius: 6px; font-weight: 600; }
+#sheet.is-pending .sheet-qr, #sheet.is-pending #sheet-pdf, #sheet.is-pending #sheet-sign, #sheet.is-pending #sheet-share { display: none; }
+@media (prefers-reduced-motion: reduce) { .outbox-bar.is-busy p::before { animation: none; } }
