@@ -25,7 +25,21 @@ const DEFAULT_SETTINGS = {
   nursery_en: 'Forest Nursery',
   nursery_pa: 'ਜੰਗਲਾਤ ਨਰਸਰੀ',
   sign_size: 'A5',
+  sign_template: 'classic',
 };
+// The five signboard designs (same ids as nursery/pdfs.py TEMPLATES).
+const TEMPLATES = [
+  ['classic', 'Classic green', 'ਕਲਾਸਿਕ ਹਰਾ', 'Green header, white board. Clear and familiar.'],
+  ['forest', 'Deep forest', 'ਗੂੜ੍ਹਾ ਹਰਾ', 'Dark green board with yellow lines. Stands out among plants.'],
+  ['sarson', 'Sarson yellow', 'ਸਰ੍ਹੋਂ ਪੀਲਾ', 'Bright yellow band. Easy to spot from a path.'],
+  ['herbarium', 'Herbarium label', 'ਹਰਬੇਰੀਅਮ ਲੇਬਲ', 'Cream card with a double border, like a botanical label.'],
+  ['bigqr', 'Big QR', 'ਵੱਡਾ QR', 'Largest QR code, for boards scanned from a distance.'],
+];
+const TEMPLATE_IDS = TEMPLATES.map((t) => t[0]);
+const currentTemplate = () => (TEMPLATE_IDS.includes(settings().sign_template) ? settings().sign_template : 'classic');
+const currentSize = () => settings().sign_size || 'A5';
+// A plant's signboard in Drive is out of date when it was made in another design or size.
+const signIsStale = (p) => Boolean(p.signId) && ((p.signTemplate || 'classic') !== currentTemplate() || (p.signSize || 'A5') !== currentSize());
 // Version of the PDF/signboard layout. 2 = no plant numbers printed.
 const LAYOUT_VERSION = 2;
 const PLANT_FIELDS = ['name_pa', 'name_en', 'scientific', 'family', 'type', 'desc_pa', 'desc_en'];
@@ -536,7 +550,8 @@ async function apiPdf(path, payload) {
 // Files are updated in place, so the QR link never changes.
 async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {}, lookup = false }) {
   const st = settings();
-  const size = st.sign_size || 'A5';
+  const size = currentSize();
+  const template = currentTemplate();
   const notes = [];
   const base = fileBase(rec);
 
@@ -580,13 +595,14 @@ async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {}, l
   step();
 
   const signBlob = await apiPdf('/api/signboards', {
-    plants: [{ ...pickPlant(rec, false), url: rec.url }], settings: pickSettings(st), size,
+    plants: [{ ...pickPlant(rec, false), url: rec.url }], settings: pickSettings(st), size, template,
   });
   const sign = await upsertFile(rec.signId, {
     name: `${base} - signboard.pdf`, mimeType: 'application/pdf', folder: S.folders.signs, role: 'sign', plantId: rec.id, blob: signBlob, lookup,
   });
   rec.signId = sign.id;
   rec.signSize = size;
+  rec.signTemplate = template;
   rec.layout = LAYOUT_VERSION;
   step();
 
@@ -639,32 +655,35 @@ function progress(labels, title = 'Saving…') {
 // --------------------------------------------------------------------------
 // Signboard preview (HTML version of the printed board)
 // --------------------------------------------------------------------------
-function boardHtml(p, { qr = '', placeholder = false } = {}) {
-  const st = settings();
+function boardHtml(p, { qr = '', placeholder = false, template = null, st = settings() } = {}) {
+  const tpl = template || currentTemplate();
   const t = TYPE_MAP[p.type];
   const meta = [p.family, t ? `${t[1]} ${t[2]}` : ''].filter(Boolean);
-  const head1 = [st.org_pa, st.nursery_pa].filter(Boolean).join(', ');
-  const head2 = [st.org_en, st.nursery_en].filter(Boolean).join(', ');
+  const head1 = [st.org_pa, st.nursery_pa].filter(Boolean).join(' · ');
+  const head2 = [st.org_en, st.nursery_en].filter(Boolean).join(' · ');
   const ph = (v, fallback) => (v ? esc(v) : `<span class="board-placeholder">${fallback}</span>`);
-  return `<div class="board-in">
+  const rows = [
+    p.family ? ['Family / ਪਰਿਵਾਰ', p.family] : null,
+    t ? ['Type / ਕਿਸਮ', `${t[1]} · ${t[2]}`] : null,
+  ].filter(Boolean);
+  return `<div class="board-in tpl-${tpl}">
     <div class="board-head">
-      <div class="board-org">
-        ${head1 ? `<span class="board-org-pa" lang="pa">${esc(head1)}</span>` : ''}
-        ${head2 ? `<span class="board-org-en">${esc(head2)}</span>` : ''}
-      </div>
+      ${head1 ? `<span class="board-org-pa" lang="pa">${esc(head1)}</span>` : ''}
+      ${head2 ? `<span class="board-org-en">${esc(head2)}</span>` : ''}
     </div>
-    <div class="board-body">
-      <div class="board-names">
+    <div class="board-names">
+      <div class="board-main">
         <div class="board-pa" lang="pa">${placeholder ? ph(p.name_pa, 'ਪੰਜਾਬੀ ਨਾਮ') : esc(p.name_pa)}</div>
         <div class="board-en">${placeholder ? ph(p.name_en, 'English name') : esc(p.name_en)}</div>
         ${p.scientific || placeholder ? `<div class="board-sci">${placeholder ? ph(p.scientific, 'Scientific name') : esc(p.scientific)}</div>` : ''}
-        ${meta.length ? `<div class="board-rule"></div><div class="board-meta">${esc(meta.join(', '))}</div>` : ''}
+        ${meta.length ? `<div class="board-rule"></div><div class="board-meta">${esc(meta.join(' · '))}</div>` : ''}
       </div>
-      <div class="board-qr">
-        ${qr ? `<img src="${esc(qr)}" alt="">` : '<div class="qr-placeholder">The QR code is made when you save</div>'}
-        <div class="board-scan-pa" lang="pa">ਹੋਰ ਜਾਣਕਾਰੀ ਲਈ ਸਕੈਨ ਕਰੋ</div>
-        <div class="board-scan-en">Scan for more information</div>
-      </div>
+      ${rows.length ? `<div class="board-rows">${rows.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join('')}</div>` : ''}
+    </div>
+    <div class="board-qr">
+      <div class="qr-box">${qr ? `<img src="${esc(qr)}" alt="">` : '<div class="qr-placeholder">The QR code is made when you save</div>'}</div>
+      <div class="board-scan-pa" lang="pa">ਹੋਰ ਜਾਣਕਾਰੀ ਲਈ ਸਕੈਨ ਕਰੋ</div>
+      <div class="board-scan-en">Scan for more information</div>
     </div>
   </div>`;
 }
@@ -678,11 +697,15 @@ function fitBoard(board) {
   const en = board.querySelector('.board-en');
   pa.style.fontSize = '';
   en.style.fontSize = '';
-  let paSize = 11;
-  let enSize = 6;
+  const cq = board.clientWidth / 100;
+  if (!cq) return;
+  let paSize = parseFloat(getComputedStyle(pa).fontSize) / cq;
+  let enSize = parseFloat(getComputedStyle(en).fontSize) / cq;
+  const paMin = paSize * 0.68;
+  const enMin = enSize * 0.75;
   const oneLine = (el) => el.scrollHeight <= parseFloat(getComputedStyle(el).fontSize) * 1.6;
-  while (!oneLine(pa) && paSize > 7.5) { paSize -= 0.5; pa.style.fontSize = `${paSize}cqw`; }
-  while (!oneLine(en) && enSize > 4.5) { enSize -= 0.25; en.style.fontSize = `${enSize}cqw`; }
+  while (!oneLine(pa) && paSize > paMin) { paSize -= 0.5; pa.style.fontSize = `${paSize}cqw`; }
+  while (!oneLine(en) && enSize > enMin) { enSize -= 0.25; en.style.fontSize = `${enSize}cqw`; }
   let guard = 0;
   while (names.scrollHeight > names.clientHeight + 1 && guard < 40) {
     if (paSize > 5) paSize -= 0.5; else if (enSize > 3.4) enSize -= 0.25; else break;
@@ -792,10 +815,17 @@ function renderList() {
 
   // Plants whose PDF and signboard still carry the old printed number.
   const old = all.filter((p) => (p.layout || 1) < LAYOUT_VERSION);
-  $('#layout-nudge').hidden = !old.length || S.selecting;
-  $('#layout-nudge-text').textContent = old.length === 1
-    ? '1 plant still has the old number printed on its PDF and signboard.'
-    : `${old.length} plants still have the old numbers printed on their PDFs and signboards.`;
+  const stale = all.filter((p) => (p.layout || 1) >= LAYOUT_VERSION && signIsStale(p));
+  $('#layout-nudge').hidden = (!old.length && !stale.length) || S.selecting;
+  if (old.length) {
+    $('#layout-nudge-text').textContent = old.length === 1
+      ? '1 plant still has the old number printed on its PDF and signboard.'
+      : `${old.length} plants still have the old numbers printed on their PDFs and signboards.`;
+  } else if (stale.length) {
+    $('#layout-nudge-text').textContent = stale.length === 1
+      ? '1 signboard in Drive is still in the old design or size.'
+      : `${stale.length} signboards in Drive are still in the old design or size.`;
+  }
   $('#btn-select').disabled = all.length === 0;
   renderSelectBar();
 }
@@ -853,16 +883,21 @@ async function downloadSignboard(tokenP, rec) {
     }
     toast('Getting the signboard…', 0);
     let blob;
-    try {
-      if (!rec.signId) throw Object.assign(new Error('missing'), { status: 404 });
-      blob = await driveBlob(rec.signId);
-    } catch (e) {
-      if (e.status !== 404) throw e;
-      blob = await apiPdf('/api/signboards', {
-        plants: [{ ...pickPlant(rec, false), url: plantUrl(rec) }],
-        settings: pickSettings(settings()),
-        size: settings().sign_size || 'A5',
-      });
+    const fresh = () => apiPdf('/api/signboards', {
+      plants: [{ ...pickPlant(rec, false), url: plantUrl(rec) }],
+      settings: pickSettings(settings()),
+      size: currentSize(),
+      template: currentTemplate(),
+    });
+    if (signIsStale(rec) || !rec.signId) {
+      blob = await fresh();
+    } else {
+      try {
+        blob = await driveBlob(rec.signId);
+      } catch (e) {
+        if (e.status !== 404) throw e;
+        blob = await fresh();
+      }
     }
     downloadBlob(blob, `${fileBase(rec)} - signboard.pdf`);
     toast('Signboard downloaded.');
@@ -875,7 +910,8 @@ async function downloadSignboard(tokenP, rec) {
 async function printSignboards(tokenP, items) {
   try {
     await tokenP;
-    const size = settings().sign_size || 'A5';
+    const size = currentSize();
+    const template = currentTemplate();
     for (let i = 0; i < items.length; i += MAX_BOARDS_PER_FILE) {
       const chunk = items.slice(i, i + MAX_BOARDS_PER_FILE);
       toast(`Making ${chunk.length} signboard${chunk.length === 1 ? '' : 's'}…`, 0);
@@ -883,6 +919,7 @@ async function printSignboards(tokenP, items) {
         plants: chunk.map((p) => ({ ...pickPlant(p, false), url: plantUrl(p) })),
         settings: pickSettings(settings()),
         size,
+        template,
       });
       const part = items.length > MAX_BOARDS_PER_FILE ? ` (part ${Math.floor(i / MAX_BOARDS_PER_FILE) + 1})` : '';
       downloadBlob(blob, `Signboards ${size} - ${chunk.length} plant${chunk.length === 1 ? '' : 's'}${part}.pdf`);
@@ -1198,16 +1235,156 @@ function syncScrollLock() {
 
 // In-page confirmation. `onConfirm` runs inside the tap, so a Google sign-in
 // pop-up (if needed) is allowed by the browser.
-function askConfirm({ title, body, ok = 'Delete', onConfirm }) {
+function askConfirm({ title, body, ok = 'Delete', danger = true, onConfirm }) {
   $('#confirm-title').textContent = title;
   $('#confirm-body').textContent = body;
   $('#confirm-ok').textContent = ok;
+  $('#confirm-ok').className = danger ? 'btn btn-danger-solid' : 'btn btn-primary';
   $('#confirm').hidden = false;
   syncScrollLock();
   const close = () => { $('#confirm').hidden = true; syncScrollLock(); };
   $('#confirm-cancel').onclick = close;
   $('#confirm-ok').onclick = () => { close(); onConfirm(); };
   setTimeout(() => $('#confirm-cancel').focus(), 30);
+}
+
+// --------------------------------------------------------------------------
+// AI helper: the admin's own ChatGPT or Claude account writes the descriptions.
+// The app only opens the site with the question typed in and reads back what
+// is pasted, so no AI account or key is connected and nothing is paid for.
+// --------------------------------------------------------------------------
+const AI_SITES = {
+  chatgpt: ['ChatGPT', (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`],
+  claude: ['Claude', (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}`],
+};
+
+function aiQuestion() {
+  const d = readForm();
+  const t = TYPE_MAP[d.type];
+  const plant = [
+    d.name_en && `English name: ${d.name_en}`,
+    d.name_pa && `Punjabi name: ${d.name_pa}`,
+    d.scientific && `Scientific name: ${d.scientific}`,
+    d.family && `Family: ${d.family}`,
+    t && `Type: ${t[1]}`,
+  ].filter(Boolean).join('\n');
+  return `I work in a forest nursery of the Punjab Forest Department. Visitors scan a QR code on each plant's signboard and read a short information sheet about the plant.
+
+${plant}
+
+Write the information sheet text for this plant twice, once in Punjabi (Gurmukhi script) and once in English, with the same content in both. Each should be 120 to 180 words, in simple words a school student understands.
+Cover: what the plant looks like, where it grows naturally and in Punjab, when it flowers and fruits, its uses (medicinal, timber, fodder, ecological, cultural) and one or two tips for growing it.
+Put the uses as short lines that start with "- ".
+Only write facts you are sure about. Do not invent local names or medicinal claims. No headings, no bold text, no emojis.
+
+Reply in exactly this format and nothing else:
+[PUNJABI]
+(Punjabi text)
+[ENGLISH]
+(English text)`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+function aiReady() {
+  const d = readForm();
+  if (d.name_en || d.scientific || d.name_pa) return true;
+  toast('Type the plant’s name first, so the AI knows which plant to write about.', 5000);
+  $('#plant-form').elements.name_en.focus();
+  return false;
+}
+
+async function askAi(site) {
+  if (!aiReady()) return;
+  const q = aiQuestion();
+  const [name, url] = AI_SITES[site];
+  // Open the tab first, while the tap still counts as a user action.
+  const win = window.open(url(q), '_blank', 'noopener');
+  const copied = await copyText(q);
+  if (!win && !copied) { toast(`Could not open ${name}. Allow pop-ups for this site and try again.`, 7000); return; }
+  toast(copied
+    ? `${name} opened with the question typed in. If its box is empty, paste the question there (it is copied).`
+    : `${name} opened with the question typed in.`, 8000);
+}
+
+// Turn a pasted answer into the two descriptions. Works with the [PUNJABI] /
+// [ENGLISH] format the question asks for, and falls back to sorting the
+// paragraphs by script when the AI used its own headings.
+function parseAiAnswer(raw) {
+  const text = String(raw || '').replace(/\r/g, '').trim();
+  if (!text) return null;
+  const marker = /^[ \t#*>_`\-]*\[?\s*(punjabi|ਪੰਜਾਬੀ|english|ਅੰਗਰੇਜ਼ੀ)(?:\s+(?:text|version|description))?\s*\]?\s*[:：]?[ \t*_`]*$/gim;
+  const parts = { pa: [], en: [] };
+  const hits = [...text.matchAll(marker)];
+  if (hits.length) {
+    hits.forEach((m, i) => {
+      const end = i + 1 < hits.length ? hits[i + 1].index : text.length;
+      const body = text.slice(m.index + m[0].length, end);
+      const lang = /punjabi|ਪੰਜਾਬੀ/i.test(m[1]) ? 'pa' : 'en';
+      parts[lang].push(body);
+    });
+  } else {
+    const gur = (s) => (s.match(/[\u0A00-\u0A7F]/g) || []).length;
+    const lat = (s) => (s.match(/[A-Za-z]/g) || []).length;
+    for (const para of text.split(/\n\s*\n/)) {
+      if (!para.trim()) continue;
+      parts[gur(para) > lat(para) ? 'pa' : 'en'].push(para);
+    }
+  }
+  const tidy = (chunks) => chunks.join('\n\n')
+    .replace(/\*\*|__/g, '')
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:[*•●▪◦]|\d+[.)])\s+/, '- ').replace(/^#+\s*/, '').trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const out = { pa: tidy(parts.pa), en: tidy(parts.en) };
+  return out.pa || out.en ? out : null;
+}
+
+function fillFromAi() {
+  const box = $('#ai-answer');
+  const res = parseAiAnswer(box.value);
+  if (!res) { toast('Paste the AI’s answer in the box first.', 5000); box.focus(); return; }
+  const form = $('#plant-form');
+  const apply = () => {
+    if (res.pa) form.elements.desc_pa.value = res.pa;
+    if (res.en) form.elements.desc_en.value = res.en;
+    box.value = '';
+    S.dirty = true;
+    updatePreview();
+    const missing = !res.pa ? 'Punjabi' : !res.en ? 'English' : '';
+    form.elements[res.pa ? 'desc_pa' : 'desc_en'].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast(missing
+      ? `Filled the ${missing === 'Punjabi' ? 'English' : 'Punjabi'} description. The answer had no ${missing} part; ask again or type it.`
+      : 'Both descriptions filled. Read them through before you save.', 7000);
+  };
+  const hasText = (res.pa && form.elements.desc_pa.value.trim()) || (res.en && form.elements.desc_en.value.trim());
+  if (hasText) {
+    askConfirm({
+      title: 'Replace the descriptions?',
+      body: 'The text already in the description boxes will be replaced by the AI’s answer.',
+      ok: 'Replace', danger: false, onConfirm: apply,
+    });
+  } else {
+    apply();
+  }
 }
 
 const plantLabel = (p) => [p.name_en, p.name_pa].filter(Boolean).join(' / ') || 'this plant';
@@ -1400,8 +1577,29 @@ function openSettings() {
   for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) form.elements[k].value = st[k] ?? DEFAULT_SETTINGS[k];
   const size = form.querySelector(`input[name="sign_size"][value="${st.sign_size || 'A5'}"]`);
   if (size) size.checked = true;
+  renderTemplatePicker();
   pushNav();
   show('settings');
+  requestAnimationFrame(() => document.querySelectorAll('#templates .board').forEach(fitBoard));
+}
+
+// Each design is shown with a sample plant, using the names typed above.
+function renderTemplatePicker() {
+  const form = $('#settings-form');
+  const chosen = form.querySelector('input[name="sign_template"]:checked')?.value || currentTemplate();
+  const sample = S.catalog && Object.keys(S.catalog.plants).length
+    ? plantsSorted()[0]
+    : EXAMPLE_PLANT;
+  const qr = qrSrc(plantUrl(sample) || 'https://drive.google.com/file/d/sample/view');
+  const st = {};
+  for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) st[k] = form.elements[k].value.trim();
+  $('#templates').innerHTML = TEMPLATES.map(([id, en, pa, about]) => `
+    <label class="tpl-option">
+      <input type="radio" name="sign_template" value="${id}" ${id === chosen ? 'checked' : ''}>
+      <div class="board">${boardHtml(sample, { qr, template: id, st })}</div>
+      <span class="tpl-name">${esc(en)} <span lang="pa">${esc(pa)}</span></span>
+      <span class="hint">${esc(about)}</span>
+    </label>`).join('');
 }
 
 function onSubmitSettings(ev) {
@@ -1410,6 +1608,9 @@ function onSubmitSettings(ev) {
   const next = {};
   for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) next[k] = form.elements[k].value.trim();
   next.sign_size = form.querySelector('input[name="sign_size"]:checked')?.value || 'A5';
+  next.sign_template = form.querySelector('input[name="sign_template"]:checked')?.value || 'classic';
+  const looksChanged = next.sign_size !== currentSize() || next.sign_template !== currentTemplate();
+  const namesChanged = ['org_pa', 'org_en', 'nursery_pa', 'nursery_en'].some((k) => next[k] !== (settings()[k] ?? ''));
   const tokenP = ensureToken();
   (async () => {
     const steps = progress(['Checking Google sign-in', 'Saving settings'], 'Saving settings…');
@@ -1419,9 +1620,13 @@ function onSubmitSettings(ev) {
       await mutateCatalog((c) => { c.settings = { ...c.settings, ...next }; });
       steps.next();
       steps.done();
+      S.lastSign = null;
       if (!popNav()) showList();
       const n = Object.keys(S.catalog.plants).length;
-      toast(n ? 'Settings saved. To update existing PDFs and signboards, use “Rebuild all files”.' : 'Settings saved.', 7000);
+      let msg = 'Settings saved.';
+      if (n && namesChanged) msg = 'Settings saved. To put the new names on existing PDFs and signboards, use “Rebuild all files” in Settings.';
+      else if (n && looksChanged) msg = 'Settings saved. New signboards use this design. Tap “Update them” above the list to change the ones already made.';
+      toast(msg, 8000);
     } catch (e) {
       reportError('settings', e);
       steps.fail(e, 'Back to settings');
@@ -1460,8 +1665,8 @@ async function rebuildAll(tokenP, items) {
     await mutateCatalog((c) => {
       for (const r of updated) {
         if (!c.plants[r.id]) continue;
-        const { pdfId, signId, photoId, thumbId, url, signSize, layout } = r;
-        Object.assign(c.plants[r.id], { pdfId, signId, photoId, thumbId, url, signSize, layout, rebuiltAt: nowIso() });
+        const { pdfId, signId, photoId, thumbId, url, signSize, signTemplate, layout } = r;
+        Object.assign(c.plants[r.id], { pdfId, signId, photoId, thumbId, url, signSize, signTemplate, layout, rebuiltAt: nowIso() });
       }
     });
     steps.next();
@@ -1474,13 +1679,57 @@ async function rebuildAll(tokenP, items) {
       try {
         await mutateCatalog((c) => {
           for (const r of updated) {
-            if (c.plants[r.id]) Object.assign(c.plants[r.id], { pdfId: r.pdfId, signId: r.signId, photoId: r.photoId, thumbId: r.thumbId, url: r.url, layout: r.layout });
+            if (c.plants[r.id]) Object.assign(c.plants[r.id], { pdfId: r.pdfId, signId: r.signId, photoId: r.photoId, thumbId: r.thumbId, url: r.url, signSize: r.signSize, signTemplate: r.signTemplate, layout: r.layout });
           }
         });
       } catch { /* keep the original error */ }
     }
     reportError(`rebuild: ${steps.current()}`, e);
     steps.fail(new Error(`${e.message} (${updated.length} of ${items.length} done; you can run it again).`), 'Close');
+  } finally {
+    S.busy = false;
+  }
+}
+
+// Only the signboards change with a new design or size, so this skips the
+// photos and plant PDFs: one small request per plant, links stay the same.
+async function rebuildSigns(tokenP, items) {
+  S.busy = true;
+  const steps = progress(['Checking Google sign-in', `Updating 0 of ${items.length}`, 'Updating the plant register'], 'Updating signboards…');
+  const updated = [];
+  const size = currentSize();
+  const template = currentTemplate();
+  const st = settings();
+  const save = () => mutateCatalog((c) => {
+    for (const r of updated) {
+      if (c.plants[r.id]) Object.assign(c.plants[r.id], { signId: r.signId, signSize: r.signSize, signTemplate: r.signTemplate });
+    }
+  });
+  try {
+    await tokenP;
+    steps.next();
+    for (let i = 0; i < items.length; i += 1) {
+      const rec = { ...items[i] };
+      steps.label(`Updating ${i + 1} of ${items.length}: ${rec.name_en}`);
+      const blob = await apiPdf('/api/signboards', {
+        plants: [{ ...pickPlant(rec, false), url: plantUrl(rec) }], settings: pickSettings(st), size, template,
+      });
+      const sign = await upsertFile(rec.signId, {
+        name: `${fileBase(rec)} - signboard.pdf`, mimeType: 'application/pdf', folder: S.folders.signs, role: 'sign', plantId: rec.id, blob,
+      });
+      updated.push({ id: rec.id, signId: sign.id, signSize: size, signTemplate: template });
+    }
+    steps.next();
+    await save();
+    steps.next();
+    steps.done();
+    S.lastSign = null;
+    renderList();
+    toast(`${items.length} signboard${items.length === 1 ? '' : 's'} updated. Printed boards keep working; reprint them only if you want the new look.`, 8000);
+  } catch (e) {
+    if (updated.length) { try { await save(); } catch { /* keep the original error */ } }
+    reportError(`update signboards: ${steps.current()}`, e);
+    steps.fail(new Error(`${e.message} (${updated.length} of ${items.length} done; tap Update them again to finish).`), 'Close');
   } finally {
     S.busy = false;
   }
@@ -1592,8 +1841,11 @@ function wire() {
   };
   $('#layout-update').onclick = () => {
     if (S.busy) return;
-    const old = plantsSorted().filter((p) => (p.layout || 1) < LAYOUT_VERSION);
-    if (old.length) rebuildAll(ensureToken(), old);
+    const all = plantsSorted();
+    const old = all.filter((p) => (p.layout || 1) < LAYOUT_VERSION);
+    if (old.length) { rebuildAll(ensureToken(), old); return; }
+    const stale = all.filter(signIsStale);
+    if (stale.length) rebuildSigns(ensureToken(), stale);
   };
   $('#btn-print').onclick = () => {
     const items = filteredPlants().sort((a, b) => (a.number || 0) - (b.number || 0)); // in the order they were added
@@ -1641,6 +1893,23 @@ function wire() {
   $('#btn-back').onclick = leaveForm;
   $('#btn-cancel').onclick = leaveForm;
   $('#btn-example').onclick = fillExample;
+  document.querySelectorAll('[data-ai]').forEach((b) => { b.onclick = () => askAi(b.dataset.ai); });
+  $('#ai-copy').onclick = async () => {
+    if (!aiReady()) return;
+    toast(await copyText(aiQuestion()) ? 'Question copied. Paste it into any AI chat.' : 'Could not copy. Your browser blocked it.', 5000);
+  };
+  $('#ai-fill').onclick = fillFromAi;
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    $('#ai-paste').hidden = false;
+    $('#ai-paste').onclick = async () => {
+      try {
+        $('#ai-answer').value = await navigator.clipboard.readText();
+        fillFromAi();
+      } catch {
+        toast('The browser did not allow reading the clipboard. Long-press the box and choose Paste.', 6000);
+      }
+    };
+  }
   $('#btn-delete').onclick = () => {
     const rec = S.editing && (S.catalog.plants[S.editing.id] || S.editing);
     if (rec) confirmDelete([rec], backToList);
@@ -1648,6 +1917,12 @@ function wire() {
 
   // Settings
   $('#settings-form').onsubmit = onSubmitSettings;
+  let pickTimer = 0;
+  $('#settings-form').addEventListener('input', (e) => {
+    if (!['org_pa', 'org_en', 'nursery_pa', 'nursery_en'].includes(e.target.name)) return;
+    clearTimeout(pickTimer);
+    pickTimer = setTimeout(() => { renderTemplatePicker(); document.querySelectorAll('#templates .board').forEach(fitBoard); }, 250);
+  });
   $('#settings-back').onclick = () => { if (!popNav()) showList(); };
   $('#btn-rebuild').onclick = onRebuildTap;
   $('#btn-cleanup').onclick = onCleanupTap;

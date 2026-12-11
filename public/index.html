@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Gurmukhi:wdth,wght@75..100,400..800&family=Source+Serif+4:ital,opsz,wght@1,8..60,400..600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Gurmukhi:wdth,wght@75..100,400..800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&family=Noto+Serif+Gurmukhi:wght@400..700&display=swap">
   <link rel="stylesheet" href="/style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="/app.js" defer></script>
@@ -188,6 +188,27 @@
               <legend class="field-label">Type of plant</legend>
               <div class="type-chips" id="type-chips"></div>
             </fieldset>
+            <section class="ai-help" id="ai-help" aria-labelledby="ai-title">
+              <h3 id="ai-title">Write the descriptions with ChatGPT or Claude</h3>
+              <p class="fine">Opens your own ChatGPT or Claude in a new tab with a question about this plant typed in. Free accounts work, nothing is paid for, and no AI account is connected to this app.</p>
+              <ol>
+                <li>Type the plant's name above, then tap one of these. The question is copied for you too.
+                  <div class="ai-buttons">
+                    <button type="button" class="btn btn-quiet btn-small" data-ai="chatgpt">Ask ChatGPT</button>
+                    <button type="button" class="btn btn-quiet btn-small" data-ai="claude">Ask Claude</button>
+                    <button type="button" class="btn btn-link btn-small" id="ai-copy">Copy the question only</button>
+                  </div>
+                </li>
+                <li>When the answer is ready, use its copy button, come back here and paste it below.
+                  <textarea id="ai-answer" rows="4" placeholder="Paste the whole answer here"></textarea>
+                  <div class="ai-buttons">
+                    <button type="button" class="btn btn-primary btn-small" id="ai-fill">Fill the descriptions</button>
+                    <button type="button" class="btn btn-link btn-small" id="ai-paste" hidden>Paste from clipboard</button>
+                  </div>
+                </li>
+              </ol>
+              <p class="fine">AI can get facts wrong. Read both descriptions before you save, especially local names and uses.</p>
+            </section>
             <label class="field">
               <span class="field-label">About the plant in Punjabi <span lang="pa">ਜਾਣਕਾਰੀ</span></span>
               <textarea name="desc_pa" lang="pa" rows="6" maxlength="8000" placeholder="ਇਹ ਪੌਦਾ…"></textarea>
@@ -230,6 +251,11 @@
           <label class="field"><span class="field-label">Nursery name in English</span><input name="nursery_en" maxlength="90" placeholder="Sanour Nursery, Patiala Forest Division">
             <span class="hint">Include the forest division or range if you want it on the boards.</span></label>
           <fieldset class="field">
+            <legend class="field-label">Signboard design</legend>
+            <span class="hint">Every signboard is printed in this design. You can change it any time.</span>
+            <div class="templates" id="templates"></div>
+          </fieldset>
+          <fieldset class="field">
             <legend class="field-label">Signboard size</legend>
             <div class="sizes">
               <label class="size"><input type="radio" name="sign_size" value="A6"><span class="size-sheet" style="--w:148"></span><span class="size-name">A6</span><span class="size-mm">148 × 105 mm</span></label>
@@ -243,7 +269,8 @@
         </div>
         <section class="rebuild">
           <h2>Update existing PDFs and signboards</h2>
-          <p class="muted">After changing the names or size above, rebuild every plant's files.
+          <p class="muted">After changing the department or nursery names, rebuild every plant's files.
+            A new design or size only needs the signboards updated, which the plant list offers after you save.
             Links and QR codes stay the same, so boards already printed keep working.</p>
           <button type="button" class="btn btn-quiet" id="btn-rebuild">Rebuild all files</button>
         </section>
