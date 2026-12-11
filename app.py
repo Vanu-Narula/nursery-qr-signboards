@@ -1,4 +1,4 @@
-"""Nursery QR Signboards: backend (FastAPI on Vercel).
+"""Nursery QR Signboards for the Punjab Forest Department: backend (FastAPI on Vercel).
 
 The browser does the Google Drive work with the admin's own Google sign-in.
 This server only turns plant details into PDFs:
@@ -51,10 +51,10 @@ MAX_PHOTO_BYTES = 3_200_000  # Vercel caps request bodies at 4.5 MB; base64 adds
 # Request models
 # --------------------------------------------------------------------------- #
 class Settings(BaseModel):
-    org_en: str = Field("Forest Department", max_length=90)
-    org_pa: str = Field("ਜੰਗਲਾਤ ਵਿਭਾਗ", max_length=90)
+    org_en: str = Field("Punjab Forest Department", max_length=90)
+    org_pa: str = Field("ਪੰਜਾਬ ਜੰਗਲਾਤ ਵਿਭਾਗ", max_length=90)
     nursery_en: str = Field("Forest Nursery", max_length=90)
-    nursery_pa: str = Field("ਨਰਸਰੀ", max_length=90)
+    nursery_pa: str = Field("ਜੰਗਲਾਤ ਨਰਸਰੀ", max_length=90)
 
 
 class Plant(BaseModel):

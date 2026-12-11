@@ -1,6 +1,6 @@
 # Nursery QR Signboards
 
-A small web app for a forest nursery. For each plant species you:
+A small web app for **Punjab Forest Department** nurseries. For each plant species you:
 
 1. take a photo on your phone and type the Punjabi and English names and a description;
 2. the app makes a **plant information PDF** (Punjabi + English, with the photo),
