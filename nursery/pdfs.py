@@ -52,7 +52,6 @@ LABELS = {
     "type": ("Type", "ਕਿਸਮ"),
     "scan_pa": "ਹੋਰ ਜਾਣਕਾਰੀ ਲਈ ਸਕੈਨ ਕਰੋ",
     "scan_en": "Scan for more information",
-    "no": "No.",
 }
 
 SIGN_SIZES = {  # landscape width x height, millimetres
@@ -151,13 +150,6 @@ def _fit(pdf: _Doc, text: str, lang: str, style: str, width: float,
 
 def _clean(s: str | None) -> str:
     return (s or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-
-
-def _num(n) -> str:
-    try:
-        return f"{int(n):03d}"
-    except (TypeError, ValueError):
-        return ""
 
 
 def _type_label(t: str | None) -> tuple[str, str] | None:
@@ -260,7 +252,7 @@ def build_info_pdf(plant: dict, settings: dict, photo: bytes | None) -> bytes:
     ptype = _type_label(plant.get("type"))
     desc_pa = _clean(plant.get("desc_pa"))
     desc_en = _clean(plant.get("desc_en"))
-    number = _num(plant.get("number"))
+    # Plant numbers are not printed: they would leave gaps when plants are deleted.
 
     org_en = _clean(settings.get("org_en"))
     org_pa = _clean(settings.get("org_pa"))
@@ -285,18 +277,7 @@ def build_info_pdf(plant: dict, settings: dict, photo: bytes | None) -> bytes:
     band_h = 21
     pdf.set_fill_color(*GREEN)
     pdf.rect(0, 0, pdf.w, band_h, style="F")
-    right_w = 0
-    if number:
-        pdf.en(10, "B")
-        label = f"{LABELS['no']} {number}"
-        right_w = pdf.get_string_width(label) + 8
-        bx = pdf.w - pdf.r_margin - right_w
-        pdf.set_fill_color(*LEAF)
-        pdf.rect(bx, 6, right_w, 9, style="F", round_corners=True, corner_radius=2)
-        pdf.set_text_color(*WHITE)
-        pdf.set_xy(bx, 6)
-        pdf.cell(right_w, 9, label, align="C")
-    head_w = W - right_w - 4
+    head_w = W
     line1 = " · ".join(p for p in (org_pa, nur_pa) if p)
     line2 = " · ".join(p for p in (org_en, nur_en) if p)
     pdf.set_text_color(*WHITE)
@@ -392,7 +373,6 @@ def _signboard_page(pdf: _Doc, item: dict, settings: dict, W: float, H: float) -
     sci = _clean(item.get("scientific"))
     family = _clean(item.get("family"))
     ptype = _type_label(item.get("type"))
-    number = _num(item.get("number"))
     url = _clean(item.get("url"))
 
     org_en = _clean(settings.get("org_en"))
@@ -417,19 +397,7 @@ def _signboard_page(pdf: _Doc, item: dict, settings: dict, W: float, H: float) -
     pdf.rect(m, m, W - 2 * m, H - 2 * m, style="D", round_corners=True, corner_radius=r)
 
     # Header text
-    num_w = 0
-    if number:
-        pdf.en(11 * k, "B")
-        label = f"{LABELS['no']} {number}"
-        num_w = pdf.get_string_width(label) + 8 * k
-        bx = W - m - pad - num_w + 3 * k
-        by = m + (band - 9 * k) / 2
-        pdf.set_fill_color(*LEAF)
-        pdf.rect(bx, by, num_w, 9 * k, style="F", round_corners=True, corner_radius=2 * k)
-        pdf.set_text_color(*WHITE)
-        pdf.set_xy(bx, by)
-        pdf.cell(num_w, 9 * k, label, align="C")
-    head_w = W - 2 * m - 2 * pad - num_w
+    head_w = W - 2 * m - 2 * pad
     line1 = " · ".join(p for p in (org_pa, nur_pa) if p)
     line2 = " · ".join(p for p in (org_en, nur_en) if p)
     pdf.set_text_color(*WHITE)
