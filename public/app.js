@@ -2,14 +2,14 @@
  *
  * Runs in the browser. Google Drive work is done here with the admin's own
  * Google sign-in (scope: drive.file, so the app only sees files it created).
- * The server (/api/*) only turns plant details into PDFs.
+ * The server (/api/*) only turns plant details into PDFs and QR images.
  *
  * Drive layout (created on first sign-in):
  *   Nursery QR Signboards/
  *     nursery-catalog.json          list of plants + settings (do not edit by hand)
  *     Plant PDFs (public via QR)/   one PDF per plant, "anyone with the link" can view
  *     Signboards (for printing)/    one signboard PDF per plant
- *     Photos/                       the photo used in each PDF
+ *     Photos/                       the photo used in each PDF, plus a small thumbnail
  */
 'use strict';
 
@@ -27,6 +27,33 @@ const DEFAULT_SETTINGS = {
   sign_size: 'A5',
 };
 const PLANT_FIELDS = ['name_pa', 'name_en', 'scientific', 'family', 'type', 'desc_pa', 'desc_en'];
+const TYPES = [
+  ['tree', 'Tree', 'ਰੁੱਖ'],
+  ['shrub', 'Shrub', 'ਝਾੜੀ'],
+  ['herb', 'Herb', 'ਬੂਟੀ'],
+  ['climber', 'Climber', 'ਵੇਲ'],
+  ['grass', 'Grass / Bamboo', 'ਘਾਹ / ਬਾਂਸ'],
+  ['palm', 'Palm', 'ਪਾਮ'],
+  ['other', 'Other', 'ਹੋਰ'],
+];
+const TYPE_MAP = Object.fromEntries(TYPES.map((t) => [t[0], t]));
+const EXAMPLE_PLANT = {
+  name_pa: 'ਅਰੇਕਾ ਪਾਮ',
+  name_en: 'Areca palm',
+  scientific: 'Dypsis lutescens',
+  family: 'Arecaceae',
+  type: 'palm',
+  desc_pa: 'ਅਰੇਕਾ ਪਾਮ ਇੱਕ ਸੁੰਦਰ ਸਜਾਵਟੀ ਪਾਮ ਹੈ। ਇਸ ਦੇ ਕਈ ਪਤਲੇ, ਸੁਨਹਿਰੀ-ਹਰੇ ਤਣੇ ਇਕੱਠੇ ਉੱਗਦੇ ਹਨ ਅਤੇ ਪੱਤੇ ਖੰਭਾਂ ਵਾਂਗ ਝੁਕੇ ਹੁੰਦੇ ਹਨ।\n'
+    + '- ਇਹ ਮੂਲ ਰੂਪ ਵਿੱਚ ਮੈਡਾਗਾਸਕਰ ਦਾ ਪੌਦਾ ਹੈ।\n'
+    + "- ਘਰ ਦੇ ਅੰਦਰ ਅਤੇ ਬਾਹਰ ਛਾਂ ਵਾਲੀ ਥਾਂ 'ਤੇ ਚੰਗਾ ਵਧਦਾ ਹੈ।\n"
+    + '- ਤੇਜ਼ ਪਰ ਸਿੱਧੀ ਨਾ ਪੈਣ ਵਾਲੀ ਧੁੱਪ, ਨਮ ਮਿੱਟੀ ਅਤੇ ਨਿਯਮਤ ਪਾਣੀ ਪਸੰਦ ਕਰਦਾ ਹੈ।\n'
+    + '- ਸਰਦੀਆਂ ਵਿੱਚ ਕੋਰੇ ਤੋਂ ਬਚਾਓ।',
+  desc_en: 'Areca palm is a graceful ornamental palm with clusters of slender, golden-green stems and arching, feather-like fronds.\n'
+    + '- Native to Madagascar.\n'
+    + '- Grows well indoors and in shaded spots outdoors.\n'
+    + '- Likes bright, indirect light, moist well-drained soil and regular watering.\n'
+    + '- Protect from frost in winter.',
+};
 
 const S = {
   clientId: '',
@@ -37,12 +64,22 @@ const S = {
   folders: {},
   catalogId: '',
   catalog: null,
+  view: 'loading',
+  filter: 'all',
+  sort: (() => { try { return localStorage.getItem('nqr-sort') || 'new'; } catch { return 'new'; } })(),
+  pendingStamp: null,
+  draft: null,          // { id, number, rec } of a new plant whose save has started
   editing: null,        // plant record being edited, or null for a new plant
   photo: null,          // { blob, changed }
   photoLoading: null,   // Promise while an existing photo downloads
-  lastSign: null,       // { blob, name } of the signboard just made
+  dirty: false,
   busy: false,
   warnedNoPhoto: false,
+  sheetId: null,
+  lastSign: null,       // { id, blob, name } of the signboard just made
+  justSavedId: null,
+  thumbs: new Map(),    // Drive file id -> object URL
+  photos: new Map(),
 };
 
 // --------------------------------------------------------------------------
@@ -54,13 +91,34 @@ const pad3 = (n) => (n == null || n === '' ? '' : String(n).padStart(3, '0'));
 const nowIso = () => new Date().toISOString();
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 const pdfUrl = (id) => `https://drive.google.com/file/d/${id}/view`;
+const qrSrc = (url) => `/api/qr.svg?u=${encodeURIComponent(url)}`;
+const plantUrl = (p) => p.url || (p.pdfId ? pdfUrl(p.pdfId) : '');
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\n\r\t]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 150);
+const settings = () => (S.catalog ? S.catalog.settings : DEFAULT_SETTINGS);
 
 class AuthError extends Error {}
 
-function show(view) {
-  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${view}`; });
-  window.scrollTo(0, 0);
+// Send an error to the server's log (Vercel > Logs) so problems on a phone can be looked into.
+function reportError(where, err, extra = {}) {
+  try {
+    console.error(where, err);
+    if (!S.token) return;
+    fetch('/api/client-log', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${S.token}` },
+      body: JSON.stringify({
+        where: String(where).slice(0, 80),
+        message: String(err?.message || err).slice(0, 900),
+        status: Number.isInteger(err?.status) ? err.status : null,
+        detail: String(err?.detail || err?.stack || '').slice(0, 1800),
+        ua: navigator.userAgent.slice(0, 280),
+        online: navigator.onLine,
+        visible: document.visibilityState,
+        ...extra,
+      }),
+    }).catch(() => {});
+  } catch { /* never let logging break the app */ }
 }
 
 let toastTimer = 0;
@@ -70,11 +128,6 @@ function toast(msg, ms = 4000) {
   t.hidden = false;
   clearTimeout(toastTimer);
   if (ms) toastTimer = setTimeout(() => { t.hidden = true; }, ms);
-}
-
-function loading(text) {
-  $('#loading-text').textContent = text || 'Loading…';
-  show('loading');
 }
 
 function fileBase(rec) {
@@ -112,34 +165,84 @@ function blobToDataUrl(blob) {
   });
 }
 
-// Resize a camera photo in the browser so uploads stay small (Vercel accepts up to 4.5 MB).
-function compressImage(file, maxDim = 1600, quality = 0.82) {
+function loadImage(blob) {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const encode = (dim, q) => {
-        const s = Math.min(1, dim / Math.max(img.naturalWidth, img.naturalHeight));
-        const w = Math.max(1, Math.round(img.naturalWidth * s));
-        const h = Math.max(1, Math.round(img.naturalHeight * s));
-        const c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        c.toBlob((b) => {
-          if (!b) return reject(new Error('The photo could not be processed.'));
-          if (b.size > 1_800_000 && dim > 900) return encode(Math.round(dim * 0.8), Math.max(0.6, q - 0.08));
-          resolve(b);
-        }, 'image/jpeg', q);
-      };
-      encode(maxDim, quality);
-    };
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This photo format is not supported. Please use a JPEG photo.')); };
     img.src = url;
   });
+}
+
+function encodeJpeg(img, maxDim, quality) {
+  return new Promise((resolve, reject) => {
+    const s = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * s));
+    const h = Math.max(1, Math.round(img.naturalHeight * s));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error('The photo could not be processed.'))), 'image/jpeg', quality);
+  });
+}
+
+// Resize a camera photo in the browser so uploads stay small (Vercel accepts up to 4.5 MB).
+async function compressImage(file) {
+  const img = await loadImage(file);
+  let dim = 1600;
+  let q = 0.82;
+  let blob = await encodeJpeg(img, dim, q);
+  while (blob.size > 1_800_000 && dim > 900) {
+    dim = Math.round(dim * 0.8);
+    q = Math.max(0.6, q - 0.08);
+    blob = await encodeJpeg(img, dim, q);
+  }
+  return blob;
+}
+
+async function makeThumb(blob) {
+  return encodeJpeg(await loadImage(blob), 360, 0.74);
+}
+
+// --------------------------------------------------------------------------
+// Navigation: the phone's back button closes sheets and forms
+// --------------------------------------------------------------------------
+let navDepth = 0;
+function pushNav() { history.pushState({ nqr: true }, ''); navDepth += 1; }
+function popNav() {
+  if (navDepth > 0) { history.back(); return true; }
+  return false;
+}
+window.addEventListener('popstate', () => {
+  if (navDepth > 0) navDepth -= 1;
+  if (S.busy) { pushNav(); return; }
+  if (!$('#sheet').hidden) { hideSheet(); return; }
+  if (S.view === 'form' || S.view === 'settings') {
+    if (S.view === 'form' && S.dirty && !window.confirm('Discard the changes to this plant?')) { pushNav(); return; }
+    S.dirty = false;
+    showList();
+  }
+});
+
+function show(view) {
+  S.view = view;
+  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${view}`; });
+  $('#fab').hidden = view !== 'list';
+  window.scrollTo(0, 0);
+}
+
+function showList() {
+  renderList();
+  show('list');
+}
+
+function loading(text) {
+  $('#loading-text').textContent = text || 'Loading…';
+  show('loading');
 }
 
 // --------------------------------------------------------------------------
@@ -150,7 +253,7 @@ function waitForGoogle(timeout = 15000) {
     const t0 = Date.now();
     (function poll() {
       if (window.google?.accounts?.oauth2) return resolve();
-      if (Date.now() - t0 > timeout) return reject(new Error('Google sign-in could not load. Check the internet connection and reload.'));
+      if (Date.now() - t0 > timeout) return reject(new Error('Google sign-in could not load. Check the internet connection and reload the page.'));
       setTimeout(poll, 100);
     })();
   });
@@ -161,7 +264,7 @@ function requestToken() {
     S.tokenClient.callback = (resp) => {
       if (resp.error) return reject(new Error(resp.error_description || resp.error));
       if (!google.accounts.oauth2.hasGrantedAllScopes(resp, DRIVE_SCOPE)) {
-        return reject(new Error('Please allow access to Google Drive (tick the Drive box on the Google screen) and try again.'));
+        return reject(new Error('Tick the Google Drive box on the Google screen so the app can save files, then sign in again.'));
       }
       S.token = resp.access_token;
       S.tokenExp = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
@@ -169,7 +272,7 @@ function requestToken() {
     };
     S.tokenClient.error_callback = (err) => {
       const map = {
-        popup_closed: 'The Google sign-in window was closed.',
+        popup_closed: 'The Google sign-in window was closed before finishing.',
         popup_failed_to_open: 'The browser blocked the Google sign-in window. Allow pop-ups for this site and tap again.',
       };
       reject(new Error(map[err?.type] || err?.message || 'Google sign-in failed.'));
@@ -190,21 +293,39 @@ function ensureToken() {
 // --------------------------------------------------------------------------
 // Google Drive (REST v3)
 // --------------------------------------------------------------------------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Every Google call goes through here. Dropped connections, rate limits and
+// Google-side errors are retried twice (uploads that create files are not; see upsertFile).
 async function gfetch(url, opts = {}) {
-  const headers = Object.assign({ Authorization: `Bearer ${S.token}` }, opts.headers || {});
-  const r = await fetch(url, { ...opts, headers });
-  if (r.status === 401) {
-    S.token = '';
-    throw new AuthError('Your Google sign-in has expired. Tap the button again to sign in.');
+  const { retry = true, ...init } = opts;
+  const headers = Object.assign({ Authorization: `Bearer ${S.token}` }, init.headers || {});
+  const tries = retry ? 3 : 1;
+  for (let attempt = 1; ; attempt += 1) {
+    let r;
+    try {
+      r = await fetch(url, { ...init, headers });
+    } catch (netErr) {
+      if (attempt < tries) { await sleep(900 * attempt); continue; }
+      const e = new Error('The connection to Google dropped. Check the internet connection and tap Save again. Nothing will be duplicated.');
+      e.network = true;
+      e.detail = String(netErr);
+      throw e;
+    }
+    if ((r.status === 429 || r.status >= 500) && attempt < tries) { await sleep(1200 * attempt); continue; }
+    if (r.status === 401) {
+      S.token = '';
+      throw new AuthError('Your Google sign-in has expired. Tap the button again to sign in.');
+    }
+    if (!r.ok) {
+      let msg = '';
+      try { const j = await r.json(); msg = j.error?.message || j.detail || ''; } catch { /* not JSON */ }
+      const e = new Error(msg ? `Google Drive said: ${msg}` : `Google Drive error (${r.status})`);
+      e.status = r.status;
+      throw e;
+    }
+    return r;
   }
-  if (!r.ok) {
-    let msg = '';
-    try { const j = await r.json(); msg = j.error?.message || j.detail || ''; } catch { /* not JSON */ }
-    const e = new Error(msg || `Google Drive error (${r.status})`);
-    e.status = r.status;
-    throw e;
-  }
-  return r;
 }
 
 async function driveJson(path, { method = 'GET', json } = {}) {
@@ -248,12 +369,21 @@ async function driveUpload({ id, name, mimeType, parents, appProperties, blob })
     method: id ? 'PATCH' : 'POST',
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body,
+    retry: Boolean(id), // updating in place is safe to repeat; creating is handled by upsertFile
   });
   return r.json();
 }
 
+// Files the app made for a plant carry its id, so a repeated save can find them.
+async function findPlantFile(role, plantId) {
+  if (!plantId) return null;
+  return driveFind(`appProperties has { key='nqr' and value='${role}' } and appProperties has { key='plant' and value='${plantId}' } and trashed=false`);
+}
+
 // Update a file in place (keeps its ID and link) or create it if it is missing.
-async function upsertFile(id, { name, mimeType, folder, role, plantId, blob }) {
+// With `lookup`, or when a create fails midway, look for a file this plant already
+// has before creating another, so a repeated save never leaves duplicates.
+async function upsertFile(id, { name, mimeType, folder, role, plantId, blob, lookup = false }) {
   if (id) {
     try {
       return { ...(await driveUpload({ id, name, mimeType, blob })), replaced: false };
@@ -261,10 +391,21 @@ async function upsertFile(id, { name, mimeType, folder, role, plantId, blob }) {
       if (e.status !== 404) throw e;
     }
   }
-  const created = await driveUpload({
-    name, mimeType, blob, parents: [folder], appProperties: { nqr: role, plant: plantId },
-  });
-  return { ...created, replaced: Boolean(id) };
+  const update = async (found) => ({ ...(await driveUpload({ id: found.id, name, mimeType, blob })), replaced: Boolean(id) });
+  if (lookup) {
+    const found = await findPlantFile(role, plantId);
+    if (found) return update(found);
+  }
+  const create = () => driveUpload({ name, mimeType, blob, parents: [folder], appProperties: { nqr: role, plant: plantId } });
+  try {
+    return { ...(await create()), replaced: Boolean(id) };
+  } catch (e) {
+    if (!(e.network || e.status === 429 || (e.status >= 500))) throw e;
+    await sleep(1500);
+    const found = await findPlantFile(role, plantId);
+    if (found) return update(found);
+    return { ...(await create()), replaced: Boolean(id) };
+  }
 }
 
 async function makePublic(id) {
@@ -322,6 +463,7 @@ async function mutateCatalog(change) {
     blob: new Blob([JSON.stringify(latest, null, 1)], { type: 'application/json' }),
   });
   S.catalog = latest;
+  renderBrand();
 }
 
 async function setupDrive() {
@@ -376,24 +518,38 @@ async function apiPdf(path, payload) {
 
 // Make the PDF + signboard for one plant and put them in Drive.
 // Files are updated in place, so the QR link never changes.
-async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {} }) {
-  const settings = S.catalog.settings;
-  const size = settings.sign_size || 'A5';
+async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {}, lookup = false }) {
+  const st = settings();
+  const size = st.sign_size || 'A5';
   const notes = [];
   const base = fileBase(rec);
 
   const photo = photoBlob ? await blobToDataUrl(photoBlob) : null;
-  const pdfBlob = await apiPdf('/api/plant-pdf', { plant: pickPlant(rec), settings: pickSettings(settings), photo });
+  const pdfBlob = await apiPdf('/api/plant-pdf', { plant: pickPlant(rec), settings: pickSettings(st), photo });
   step();
 
   if (photoBlob && (photoChanged || !rec.photoId)) {
     const ph = await upsertFile(rec.photoId, {
-      name: `${base}.jpg`, mimeType: 'image/jpeg', folder: S.folders.photos, role: 'photo', plantId: rec.id, blob: photoBlob,
+      name: `${base}.jpg`, mimeType: 'image/jpeg', folder: S.folders.photos, role: 'photo', plantId: rec.id, blob: photoBlob, lookup,
     });
     rec.photoId = ph.id;
   }
+  if (photoBlob && (photoChanged || !rec.thumbId)) {
+    try {
+      const thumb = await makeThumb(photoBlob);
+      const th = await upsertFile(rec.thumbId, {
+        name: `${base} (small).jpg`, mimeType: 'image/jpeg', folder: S.folders.photos, role: 'thumb', plantId: rec.id, blob: thumb, lookup,
+      });
+      if (th.id !== rec.thumbId) S.thumbs.delete(rec.thumbId);
+      rec.thumbId = th.id;
+      if (S.thumbs.has(th.id)) URL.revokeObjectURL(S.thumbs.get(th.id));
+      S.thumbs.set(th.id, URL.createObjectURL(thumb));
+    } catch (e) {
+      if (e instanceof AuthError) throw e;
+    }
+  }
   const pdf = await upsertFile(rec.pdfId, {
-    name: `${base}.pdf`, mimeType: 'application/pdf', folder: S.folders.pdfs, role: 'pdf', plantId: rec.id, blob: pdfBlob,
+    name: `${base}.pdf`, mimeType: 'application/pdf', folder: S.folders.pdfs, role: 'pdf', plantId: rec.id, blob: pdfBlob, lookup,
   });
   if (pdf.replaced) {
     notes.push('The old PDF had been deleted from Drive, so a new one was made with a new link. Print a new signboard for this plant.');
@@ -403,15 +559,15 @@ async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {} })
   try {
     await makePublic(pdf.id);
   } catch (e) {
-    notes.push(`Could not make the PDF public (${e.message}). Visitors will not be able to open it. If this is an office Google account, the administrator may have blocked link sharing.`);
+    notes.push(`The PDF could not be made public (${e.message}), so visitors can't open it. If this is an office Google account, its administrator may block link sharing.`);
   }
   step();
 
   const signBlob = await apiPdf('/api/signboards', {
-    plants: [{ ...pickPlant(rec, false), url: rec.url }], settings: pickSettings(settings), size,
+    plants: [{ ...pickPlant(rec, false), url: rec.url }], settings: pickSettings(st), size,
   });
   const sign = await upsertFile(rec.signId, {
-    name: `${base} - signboard.pdf`, mimeType: 'application/pdf', folder: S.folders.signs, role: 'sign', plantId: rec.id, blob: signBlob,
+    name: `${base} - signboard.pdf`, mimeType: 'application/pdf', folder: S.folders.signs, role: 'sign', plantId: rec.id, blob: signBlob, lookup,
   });
   rec.signId = sign.id;
   rec.signSize = size;
@@ -421,15 +577,17 @@ async function buildAndUpload(rec, { photoBlob, photoChanged, step = () => {} })
 }
 
 // --------------------------------------------------------------------------
-// Progress view
+// Progress overlay
 // --------------------------------------------------------------------------
 function progress(labels, title = 'Saving…') {
   $('#progress-title').textContent = title;
   $('#steps').innerHTML = labels.map((l) => `<li>${esc(l)}</li>`).join('');
   $('#progress-error').hidden = true;
-  $('#progress-actions').hidden = true;
+  $('#progress-back').hidden = true;
   $('#progress-keep').hidden = false;
-  show('progress');
+  $('#progress-spinner').classList.remove('stopped');
+  $('#progress').hidden = false;
+  document.body.classList.add('no-scroll');
   const lis = [...$('#steps').children];
   let i = 0;
   lis[0]?.classList.add('active');
@@ -440,59 +598,224 @@ function progress(labels, title = 'Saving…') {
       lis[i]?.classList.add('active');
     },
     label(text) { if (lis[i]) lis[i].textContent = text; },
-    fail(err, backTo = 'form') {
+    current() { return lis[i]?.textContent || ''; },
+    done() {
+      $('#progress').hidden = true;
+      document.body.classList.remove('no-scroll');
+    },
+    fail(err, backLabel = 'Back to the form') {
       if (lis[i]) { lis[i].classList.remove('active'); lis[i].classList.add('bad'); }
+      $('#progress-title').textContent = 'That didn’t work';
+      $('#progress-spinner').classList.add('stopped');
       $('#progress-error').textContent = err?.message || String(err);
       $('#progress-error').hidden = false;
-      $('#progress-actions').hidden = false;
       $('#progress-keep').hidden = true;
-      $('#btn-progress-back').onclick = () => show(backTo);
+      const back = $('#progress-back');
+      back.textContent = backLabel;
+      back.hidden = false;
+      back.onclick = () => { this.done(); };
+      back.focus();
     },
   };
 }
 
 // --------------------------------------------------------------------------
-// Plant list
+// Signboard preview (HTML version of the printed board)
 // --------------------------------------------------------------------------
+function boardHtml(p, { qr = '', placeholder = false } = {}) {
+  const st = settings();
+  const t = TYPE_MAP[p.type];
+  const meta = [p.family, t ? `${t[1]} ${t[2]}` : ''].filter(Boolean);
+  const head1 = [st.org_pa, st.nursery_pa].filter(Boolean).join(', ');
+  const head2 = [st.org_en, st.nursery_en].filter(Boolean).join(', ');
+  const ph = (v, fallback) => (v ? esc(v) : `<span class="board-placeholder">${fallback}</span>`);
+  return `<div class="board-in">
+    <div class="board-head">
+      <div class="board-org">
+        ${head1 ? `<span class="board-org-pa" lang="pa">${esc(head1)}</span>` : ''}
+        ${head2 ? `<span class="board-org-en">${esc(head2)}</span>` : ''}
+      </div>
+      ${p.number != null ? `<span class="board-no">No. ${esc(pad3(p.number))}</span>` : ''}
+    </div>
+    <div class="board-body">
+      <div class="board-names">
+        <div class="board-pa" lang="pa">${placeholder ? ph(p.name_pa, 'ਪੰਜਾਬੀ ਨਾਮ') : esc(p.name_pa)}</div>
+        <div class="board-en">${placeholder ? ph(p.name_en, 'English name') : esc(p.name_en)}</div>
+        ${p.scientific || placeholder ? `<div class="board-sci">${placeholder ? ph(p.scientific, 'Scientific name') : esc(p.scientific)}</div>` : ''}
+        ${meta.length ? `<div class="board-rule"></div><div class="board-meta">${esc(meta.join(', '))}</div>` : ''}
+      </div>
+      <div class="board-qr">
+        ${qr ? `<img src="${esc(qr)}" alt="">` : '<div class="qr-placeholder">The QR code is made when you save</div>'}
+        <div class="board-scan-pa" lang="pa">ਹੋਰ ਜਾਣਕਾਰੀ ਲਈ ਸਕੈਨ ਕਰੋ</div>
+        <div class="board-scan-en">Scan for more information</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+// Shrink long names so they fit the board, like the printed version does:
+// keep the Punjabi name on one line where possible, then make sure everything fits.
+function fitBoard(board) {
+  const names = board.querySelector('.board-names');
+  if (!names || !names.clientHeight) return;
+  const pa = board.querySelector('.board-pa');
+  const en = board.querySelector('.board-en');
+  pa.style.fontSize = '';
+  en.style.fontSize = '';
+  let paSize = 11;
+  let enSize = 6;
+  const oneLine = (el) => el.scrollHeight <= parseFloat(getComputedStyle(el).fontSize) * 1.6;
+  while (!oneLine(pa) && paSize > 7.5) { paSize -= 0.5; pa.style.fontSize = `${paSize}cqw`; }
+  while (!oneLine(en) && enSize > 4.5) { enSize -= 0.25; en.style.fontSize = `${enSize}cqw`; }
+  let guard = 0;
+  while (names.scrollHeight > names.clientHeight + 1 && guard < 40) {
+    if (paSize > 5) paSize -= 0.5; else if (enSize > 3.4) enSize -= 0.25; else break;
+    pa.style.fontSize = `${paSize}cqw`;
+    en.style.fontSize = `${enSize}cqw`;
+    guard += 1;
+  }
+}
+
+function renderBoard(el, p, opts) {
+  el.innerHTML = boardHtml(p, opts);
+  requestAnimationFrame(() => fitBoard(el));
+}
+
+// --------------------------------------------------------------------------
+// Brand + plant register
+// --------------------------------------------------------------------------
+function renderBrand() {
+  const st = settings();
+  $('#brand-title').textContent = st.nursery_en || 'Nursery QR';
+  $('#brand-sub').textContent = st.nursery_pa || 'ਨਰਸਰੀ ਸਾਈਨਬੋਰਡ';
+}
+
 function plantsSorted() {
   return Object.values(S.catalog.plants).sort((a, b) => (a.number || 0) - (b.number || 0));
 }
 
+function plantsForList() {
+  const list = plantsSorted();
+  if (S.sort === 'new') list.reverse();
+  if (S.sort === 'az') list.sort((a, b) => (a.name_en || '').localeCompare(b.name_en || '', 'en', { sensitivity: 'base' }));
+  return list;
+}
+
+function matchesSearch(p, q) {
+  if (!q) return true;
+  return [p.name_en, p.name_pa, p.scientific, p.family, pad3(p.number)].some((v) => String(v || '').toLowerCase().includes(q));
+}
+
 function filteredPlants() {
   const q = $('#search').value.trim().toLowerCase();
-  if (!q) return plantsSorted();
-  return plantsSorted().filter((p) =>
-    [p.name_en, p.name_pa, p.scientific, p.family, pad3(p.number)].some((v) => String(v || '').toLowerCase().includes(q)));
+  return plantsForList().filter((p) => matchesSearch(p, q) && (S.filter === 'all' || (p.type || 'none') === S.filter));
+}
+
+function renderFilters() {
+  const all = plantsSorted();
+  const counts = {};
+  for (const p of all) counts[p.type || 'none'] = (counts[p.type || 'none'] || 0) + 1;
+  if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
+  const chips = [['all', 'All', '', all.length]];
+  for (const [key, en, pa] of TYPES) if (counts[key]) chips.push([key, en, pa, counts[key]]);
+  if (counts.none) chips.push(['none', 'No type', '', counts.none]);
+  $('#filters').hidden = all.length < 2 || chips.length < 3;
+  $('#filters').innerHTML = chips.map(([key, en, pa, n]) => `
+    <button type="button" class="filter" data-filter="${key}" aria-pressed="${S.filter === key}">
+      ${esc(en)}${pa ? ` <span lang="pa">${esc(pa)}</span>` : ''} <span class="n">${n}</span>
+    </button>`).join('');
 }
 
 function renderList() {
+  if (!S.catalog) return;
+  renderBrand();
+  renderFilters();
+  const all = plantsSorted();
   const items = filteredPlants();
-  const total = Object.keys(S.catalog.plants).length;
   const q = $('#search').value.trim();
-  $('#count').textContent = q ? `${items.length} of ${total} plants` : `${total} plant${total === 1 ? '' : 's'}`;
-  $('#btn-print').textContent = `Print signboards (${items.length})`;
+  $('#register-title').textContent = 'Plant register';
+  $('#count').textContent = items.length === all.length
+    ? `${all.length} plant${all.length === 1 ? '' : 's'}`
+    : `${items.length} of ${all.length} plants`;
+  $('#list-bar').hidden = all.length === 0;
+  $('#sort').value = S.sort;
+  $('#btn-print').textContent = items.length && items.length !== all.length
+    ? `Print ${items.length} signboard${items.length === 1 ? '' : 's'}`
+    : 'Print signboards';
   $('#btn-print').disabled = items.length === 0;
-  $('#btn-csv').disabled = total === 0;
-  $('#empty').hidden = total !== 0;
+  $('#btn-csv').disabled = all.length === 0;
+  $('#empty').hidden = all.length !== 0;
+  $('#search').closest('.search').hidden = all.length === 0;
+  $('#no-results').hidden = !(all.length && !items.length);
+  $('#no-results').textContent = q ? `No plants match “${q}”.` : 'No plants of this type.';
+
   $('#plant-list').innerHTML = items.map((p) => `
-    <li class="plant">
-      <div class="num">${esc(pad3(p.number))}</div>
-      <div class="names">
-        ${p.name_pa ? `<div class="pa" lang="pa">${esc(p.name_pa)}</div>` : ''}
-        <div class="en">${esc(p.name_en)}</div>
-        ${p.scientific ? `<div class="sci">${esc(p.scientific)}</div>` : ''}
-      </div>
-      <div class="acts">
-        <a class="btn small" href="${esc(p.url || pdfUrl(p.pdfId))}" target="_blank" rel="noopener">Open PDF</a>
-        <button class="btn small" type="button" data-act="sign" data-id="${esc(p.id)}">Signboard</button>
-        <button class="btn small ghost" type="button" data-act="edit" data-id="${esc(p.id)}">Edit</button>
-      </div>
+    <li class="tag-item${p.id === S.justSavedId ? ' just-saved' : ''}">
+      <button type="button" class="tag" data-id="${esc(p.id)}" aria-label="Plant ${esc(pad3(p.number))}, ${esc(p.name_en)}">
+        <span class="tag-stub"><span class="tag-no">${esc(pad3(p.number))}</span></span>
+        <span class="tag-photo">${p.thumbId || p.photoId ? `<img alt="" data-file="${esc(p.thumbId || p.photoId)}">` : ''}</span>
+        <span class="tag-names">
+          ${p.name_pa ? `<span class="tag-pa" lang="pa">${esc(p.name_pa)}</span>` : ''}
+          <span class="tag-en">${esc(p.name_en)}</span>
+          ${p.scientific ? `<span class="tag-sci">${esc(p.scientific)}</span>` : ''}
+        </span>
+      </button>
     </li>`).join('');
+  S.justSavedId = null;
+  attachThumbs($('#plant-list'));
+}
+
+// Thumbnails load from Drive as they scroll into view, four at a time.
+const thumbQueue = [];
+let thumbActive = 0;
+const thumbObserver = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { thumbObserver.unobserve(e.target); queueThumb(e.target); }
+    }
+  }, { rootMargin: '300px' })
+  : null;
+
+function attachThumbs(root) {
+  root.querySelectorAll('img[data-file]').forEach((img) => {
+    const id = img.dataset.file;
+    if (S.thumbs.has(id)) { img.src = S.thumbs.get(id); img.classList.add('ready'); return; }
+    if (thumbObserver) thumbObserver.observe(img); else queueThumb(img);
+  });
+}
+
+function queueThumb(img) { thumbQueue.push(img); pumpThumbs(); }
+
+function pumpThumbs() {
+  while (thumbActive < 4 && thumbQueue.length) {
+    const img = thumbQueue.shift();
+    thumbActive += 1;
+    blobUrl(img.dataset.file, S.thumbs)
+      .then((url) => { if (url && img.isConnected) { img.src = url; img.classList.add('ready'); } })
+      .finally(() => { thumbActive -= 1; pumpThumbs(); });
+  }
+}
+
+async function blobUrl(id, cache) {
+  if (!id) return null;
+  if (cache.has(id)) return cache.get(id);
+  if (!S.token || Date.now() > S.tokenExp) return null;
+  try {
+    const url = URL.createObjectURL(await driveBlob(id));
+    cache.set(id, url);
+    return url;
+  } catch {
+    return null;
+  }
 }
 
 async function downloadSignboard(tokenP, rec) {
   try {
     await tokenP;
+    if (S.lastSign && S.lastSign.id === rec.id) {
+      downloadBlob(S.lastSign.blob, S.lastSign.name);
+      return;
+    }
     toast('Getting the signboard…', 0);
     let blob;
     try {
@@ -501,14 +824,15 @@ async function downloadSignboard(tokenP, rec) {
     } catch (e) {
       if (e.status !== 404) throw e;
       blob = await apiPdf('/api/signboards', {
-        plants: [{ ...pickPlant(rec, false), url: rec.url || pdfUrl(rec.pdfId) }],
-        settings: pickSettings(S.catalog.settings),
-        size: S.catalog.settings.sign_size || 'A5',
+        plants: [{ ...pickPlant(rec, false), url: plantUrl(rec) }],
+        settings: pickSettings(settings()),
+        size: settings().sign_size || 'A5',
       });
     }
     downloadBlob(blob, `${fileBase(rec)} - signboard.pdf`);
     toast('Signboard downloaded.');
   } catch (e) {
+    reportError('download signboard', e, { plant: rec.id });
     toast(e.message, 7000);
   }
 }
@@ -516,21 +840,22 @@ async function downloadSignboard(tokenP, rec) {
 async function printSignboards(tokenP, items) {
   try {
     await tokenP;
-    const size = S.catalog.settings.sign_size || 'A5';
+    const size = settings().sign_size || 'A5';
     for (let i = 0; i < items.length; i += MAX_BOARDS_PER_FILE) {
       const chunk = items.slice(i, i + MAX_BOARDS_PER_FILE);
       toast(`Making ${chunk.length} signboard${chunk.length === 1 ? '' : 's'}…`, 0);
       const blob = await apiPdf('/api/signboards', {
-        plants: chunk.map((p) => ({ ...pickPlant(p, false), url: p.url || pdfUrl(p.pdfId) })),
-        settings: pickSettings(S.catalog.settings),
+        plants: chunk.map((p) => ({ ...pickPlant(p, false), url: plantUrl(p) })),
+        settings: pickSettings(settings()),
         size,
       });
       const from = pad3(chunk[0].number);
       const to = pad3(chunk[chunk.length - 1].number);
       downloadBlob(blob, `Signboards ${size} - ${from} to ${to}.pdf`);
     }
-    toast('Done. Each page is one signboard at actual size.');
+    toast(`Downloaded. Each page is one ${size} signboard at actual size.`, 6000);
   } catch (e) {
+    reportError('print signboards', e, { count: items.length });
     toast(e.message, 7000);
   }
 }
@@ -538,8 +863,8 @@ async function printSignboards(tokenP, items) {
 function exportCsv() {
   const cols = [
     ['Number', (p) => pad3(p.number)], ['Punjabi name', (p) => p.name_pa], ['English name', (p) => p.name_en],
-    ['Scientific name', (p) => p.scientific], ['Family', (p) => p.family], ['Type', (p) => p.type],
-    ['Plant PDF link (QR)', (p) => p.url || pdfUrl(p.pdfId)],
+    ['Scientific name', (p) => p.scientific], ['Family', (p) => p.family], ['Type', (p) => TYPE_MAP[p.type]?.[1] || ''],
+    ['Plant PDF link (QR)', plantUrl],
     ['Signboard file', (p) => (p.signId ? pdfUrl(p.signId) : '')],
     ['Last updated', (p) => (p.updatedAt || '').slice(0, 10)],
   ];
@@ -551,45 +876,158 @@ function exportCsv() {
 }
 
 // --------------------------------------------------------------------------
+// Plant detail sheet
+// --------------------------------------------------------------------------
+function openSheet(id, { saved = false, notes = [] } = {}) {
+  const p = S.catalog.plants[id];
+  if (!p) return;
+  S.sheetId = id;
+  const url = plantUrl(p);
+  $('#sheet-saved').hidden = !saved;
+  $('#sheet-no').textContent = `No. ${pad3(p.number)}`;
+  $('#sheet-title').textContent = p.name_pa || p.name_en;
+  $('#sheet-en').textContent = p.name_pa ? p.name_en : '';
+  $('#sheet-en').hidden = !p.name_pa;
+  $('#sheet-sci').textContent = p.scientific || '';
+  $('#sheet-sci').hidden = !p.scientific;
+  const t = TYPE_MAP[p.type];
+  $('#sheet-chips').innerHTML = [
+    p.family ? `<span class="chip">${esc(p.family)}</span>` : '',
+    t ? `<span class="chip">${esc(t[1])} <span lang="pa">${esc(t[2])}</span></span>` : '',
+  ].join('');
+  $('#sheet-qr').src = url ? qrSrc(url) : '';
+  $('#sheet-pdf').href = url || '#';
+  $('#sheet-notes').innerHTML = notes.map((n) => `<li>${esc(n)}</li>`).join('');
+
+  const box = $('#sheet-photo');
+  const img = $('#sheet-img');
+  img.removeAttribute('src');
+  box.classList.toggle('no-photo', !(p.photoId || p.thumbId));
+  if (p.thumbId && S.thumbs.has(p.thumbId)) img.src = S.thumbs.get(p.thumbId);
+  if (p.photoId) {
+    blobUrl(p.photoId, S.photos).then((u) => { if (u && S.sheetId === id) img.src = u; });
+  }
+
+  const sheet = $('#sheet');
+  sheet.hidden = false;
+  document.body.classList.add('no-scroll');
+  requestAnimationFrame(() => requestAnimationFrame(() => sheet.classList.add('open')));
+  if (!saved) pushNav();
+  setTimeout(() => $('.sheet-close').focus({ preventScroll: true }), 50);
+}
+
+function hideSheet() {
+  const sheet = $('#sheet');
+  sheet.classList.remove('open');
+  S.sheetId = null;
+  document.body.classList.remove('no-scroll');
+  if (S.pendingStamp && S.view === 'list') {
+    S.justSavedId = S.pendingStamp;
+    S.pendingStamp = null;
+    renderList();
+    const el = document.querySelector('.tag-item.just-saved');
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  setTimeout(() => { if (!sheet.classList.contains('open')) sheet.hidden = true; }, 260);
+}
+
+function closeSheet() {
+  if (!popNav()) hideSheet();
+}
+
+async function shareLink(p) {
+  const url = plantUrl(p);
+  const title = [p.name_pa, p.name_en].filter(Boolean).join(' / ');
+  try {
+    if (navigator.share) {
+      await navigator.share({ title, text: `${title}: plant information`, url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    toast('Link copied.');
+  } catch (e) {
+    if (e?.name !== 'AbortError') toast(url, 9000);
+  }
+}
+
+// --------------------------------------------------------------------------
 // Add / edit form
 // --------------------------------------------------------------------------
+function renderTypeChips() {
+  $('#type-chips').innerHTML = [['', 'Not set', '']].concat(TYPES).map(([key, en, pa]) => `
+    <label class="type-chip">
+      <input type="radio" name="type" value="${key}">
+      <span>${esc(en)}${pa ? ` <i lang="pa">${esc(pa)}</i>` : ''}</span>
+    </label>`).join('');
+}
+
 function setPhotoPreview(blob) {
   const img = $('#photo-preview');
-  if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  if (img.dataset.url) { URL.revokeObjectURL(img.dataset.url); delete img.dataset.url; }
+  const box = $('#photo');
   if (!blob) {
     img.hidden = true;
     img.removeAttribute('src');
+    box.classList.remove('has-photo');
     $('#photo-empty').hidden = false;
-    $('#photo-empty').textContent = 'No photo yet';
+    $('.photo-empty-text').textContent = 'Take a photo of the plant';
     return;
   }
   const url = URL.createObjectURL(blob);
   img.dataset.url = url;
   img.src = url;
   img.hidden = false;
+  box.classList.add('has-photo');
   $('#photo-empty').hidden = true;
 }
 
-function openForm(rec) {
+function readForm() {
+  const form = $('#plant-form');
+  const data = {};
+  for (const f of PLANT_FIELDS) data[f] = (form.elements[f].value || '').trim();
+  return data;
+}
+
+function updatePreview() {
+  const data = readForm();
+  const number = S.editing?.number ?? S.catalog?.nextNumber ?? null;
+  const qr = S.editing ? plantUrl(S.editing) : '';
+  renderBoard($('#preview-board'), { ...data, number }, { qr: qr ? qrSrc(qr) : '', placeholder: true });
+}
+
+function formIsEmpty() {
+  const d = readForm();
+  return !d.name_pa && !d.name_en && !d.scientific && !d.desc_pa && !d.desc_en;
+}
+
+function openForm(rec, { noPush = false } = {}) {
   S.editing = rec || null;
+  S.draft = null;
   S.photo = null;
   S.photoLoading = null;
   S.warnedNoPhoto = false;
+  S.dirty = false;
   const form = $('#plant-form');
   form.reset();
-  for (const f of PLANT_FIELDS) form.elements[f].value = rec ? rec[f] || '' : '';
-  $('#form-title').textContent = rec ? 'Edit plant' : 'Add plant';
+  for (const f of PLANT_FIELDS) {
+    if (f === 'type') continue;
+    form.elements[f].value = rec ? rec[f] || '' : '';
+  }
+  const typeInput = form.querySelector(`input[name="type"][value="${rec?.type || ''}"]`);
+  if (typeInput) typeInput.checked = true;
+  $('#form-title').textContent = rec ? 'Edit plant' : 'New plant';
   $('#form-number').hidden = !rec;
-  $('#form-number').textContent = rec ? `No. ${pad3(rec.number)}` : '';
+  $('#form-number').textContent = rec ? pad3(rec.number) : '';
   $('#danger').hidden = !rec;
   $('#btn-delete').classList.remove('armed');
   $('#btn-delete').textContent = 'Delete this plant';
+  $('#btn-example').hidden = Boolean(rec);
+  $('#btn-save').textContent = rec ? 'Save changes' : 'Save and make PDF';
   $('#form-warning').hidden = true;
   setPhotoPreview(null);
 
   if (rec?.photoId) {
-    $('#photo-empty').hidden = false;
-    $('#photo-empty').textContent = 'Loading photo…';
+    $('.photo-empty-text').textContent = 'Loading photo…';
     const id = rec.photoId;
     S.photoLoading = driveBlob(id)
       .then((blob) => {
@@ -598,10 +1036,18 @@ function openForm(rec) {
           setPhotoPreview(blob);
         }
       })
-      .catch(() => { if (!S.photo) $('#photo-empty').textContent = 'Photo not found in Drive. Take a new one.'; })
+      .catch(() => { if (!S.photo) $('.photo-empty-text').textContent = 'Photo not found in Drive. Take a new one.'; })
       .finally(() => { S.photoLoading = null; });
   }
+  if (!noPush) pushNav();
   show('form');
+  updatePreview();
+}
+
+function leaveForm() {
+  if (S.dirty && !window.confirm('Discard the changes to this plant?')) return;
+  S.dirty = false;
+  if (!popNav()) showList();
 }
 
 async function onPhotoChosen(input) {
@@ -609,23 +1055,30 @@ async function onPhotoChosen(input) {
   input.value = '';
   if (!file) return;
   $('#photo-empty').hidden = false;
-  $('#photo-empty').textContent = 'Preparing photo…';
+  $('.photo-empty-text').textContent = 'Preparing photo…';
   try {
     const blob = await compressImage(file);
     S.photo = { blob, changed: true };
+    S.dirty = true;
     setPhotoPreview(blob);
     $('#form-warning').hidden = true;
   } catch (e) {
-    $('#photo-empty').textContent = 'No photo yet';
+    setPhotoPreview(S.photo?.blob || null);
     toast(e.message, 6000);
   }
 }
 
-function readForm() {
+function fillExample() {
   const form = $('#plant-form');
-  const data = {};
-  for (const f of PLANT_FIELDS) data[f] = form.elements[f].value.trim();
-  return data;
+  if (!formIsEmpty() && !window.confirm('Replace what you have typed with the example plant?')) return;
+  for (const f of PLANT_FIELDS) {
+    if (f === 'type') continue;
+    form.elements[f].value = EXAMPLE_PLANT[f];
+  }
+  form.querySelector(`input[name="type"][value="${EXAMPLE_PLANT.type}"]`).checked = true;
+  S.dirty = true;
+  updatePreview();
+  toast('Example filled in. Add any photo, then save.');
 }
 
 function onSubmitPlant(ev) {
@@ -633,14 +1086,15 @@ function onSubmitPlant(ev) {
   if (S.busy) return;
   const data = readForm();
   if (!data.name_en) {
-    toast('Please type the English name.');
+    toast('Type the English name first.');
     $('#plant-form').elements.name_en.focus();
     return;
   }
   if (!S.photo && !S.photoLoading && !S.warnedNoPhoto) {
     S.warnedNoPhoto = true;
-    $('#form-warning').textContent = 'No photo added. Tap "Save & make PDF" again to save without a photo.';
+    $('#form-warning').textContent = 'There is no photo yet. Tap “Save” again to save without one, or take a photo first.';
     $('#form-warning').hidden = false;
+    $('#form-warning').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
   const tokenP = ensureToken(); // must run inside the tap
@@ -649,28 +1103,38 @@ function onSubmitPlant(ev) {
 
 async function savePlant(tokenP, data) {
   S.busy = true;
-  const steps = progress(['Checking Google sign-in', 'Making the plant PDF', 'Saving to Google Drive', 'Making the signboard', 'Updating the plant list']);
+  const steps = progress(['Checking Google sign-in', 'Making the plant PDF', 'Saving it to Google Drive', 'Making the signboard', 'Updating the plant register'],
+    S.editing ? 'Saving changes…' : 'Saving the plant…');
   try {
     await tokenP;
     steps.next();
 
     const existing = S.editing;
-    let number = existing?.number;
+    const retrying = Boolean(S.draft);
+    let number = existing?.number ?? S.draft?.number;
     if (number == null) number = (await fetchCatalog()).nextNumber;
+    const prev = S.draft?.rec || {};
     const rec = {
       ...(existing || {}),
+      photoId: prev.photoId, thumbId: prev.thumbId, pdfId: prev.pdfId, url: prev.url, signId: prev.signId,
+      ...(existing ? { photoId: existing.photoId, thumbId: existing.thumbId, pdfId: existing.pdfId, url: existing.url, signId: existing.signId } : {}),
       ...data,
-      id: existing?.id || newId(),
+      id: existing?.id || S.draft?.id || newId(),
       number,
-      createdAt: existing?.createdAt || nowIso(),
+      createdAt: existing?.createdAt || prev.createdAt || nowIso(),
       updatedAt: nowIso(),
     };
+    if (!existing) {
+      for (const k of ['photoId', 'thumbId', 'pdfId', 'url', 'signId']) if (prev[k]) rec[k] = prev[k];
+    }
+    S.draft = { id: rec.id, number, rec };
     if (S.photoLoading) await S.photoLoading;
 
     const result = await buildAndUpload(rec, {
       photoBlob: S.photo?.blob || null,
       photoChanged: Boolean(S.photo?.changed),
       step: () => steps.next(),
+      lookup: retrying,
     });
 
     await mutateCatalog((c) => {
@@ -678,22 +1142,21 @@ async function savePlant(tokenP, data) {
       c.nextNumber = Math.max(c.nextNumber, number + 1);
     });
     steps.next();
+    S.dirty = false;
+    S.draft = null;
     S.editing = result.rec;
-    showDone(result);
+    S.lastSign = { id: result.rec.id, blob: result.signBlob, name: `${fileBase(result.rec)} - signboard.pdf` };
+    S.pendingStamp = result.rec.id;
+    steps.done();
+    showList();
+    if (navDepth === 0) pushNav();
+    openSheet(result.rec.id, { saved: true, notes: result.notes });
   } catch (e) {
-    console.error(e);
-    steps.fail(e, 'form');
+    reportError(`save: ${steps.current()}`, e, { plant: S.draft?.id || S.editing?.id || '' });
+    steps.fail(e);
   } finally {
     S.busy = false;
   }
-}
-
-function showDone({ rec, signBlob, notes }) {
-  $('#done-name').innerHTML = `${esc(pad3(rec.number))} · ${rec.name_pa ? `<span lang="pa">${esc(rec.name_pa)}</span> · ` : ''}${esc(rec.name_en)}`;
-  $('#done-pdf').href = rec.url;
-  $('#done-notes').innerHTML = notes.map((n) => `<li>${esc(n)}</li>`).join('');
-  S.lastSign = { blob: signBlob, name: `${fileBase(rec)} - signboard.pdf` };
-  show('done');
 }
 
 function onDeleteTap() {
@@ -712,19 +1175,22 @@ function onDeleteTap() {
 
 async function deletePlant(tokenP, rec) {
   S.busy = true;
-  const steps = progress(['Checking Google sign-in', 'Moving files to Drive trash', 'Updating the plant list'], 'Deleting…');
+  const steps = progress(['Checking Google sign-in', 'Moving its files to Drive trash', 'Updating the plant register'], 'Deleting…');
   try {
     await tokenP;
     steps.next();
-    await Promise.all([trashFile(rec.pdfId), trashFile(rec.signId), trashFile(rec.photoId)]);
+    await Promise.all([trashFile(rec.pdfId), trashFile(rec.signId), trashFile(rec.photoId), trashFile(rec.thumbId)]);
     steps.next();
     await mutateCatalog((c) => { delete c.plants[rec.id]; });
     steps.next();
-    renderList();
-    show('list');
-    toast('Deleted. The files stay in Drive trash for 30 days if you need them back.', 6000);
+    steps.done();
+    S.dirty = false;
+    S.busy = false;
+    if (!popNav()) showList();
+    toast('Deleted. Its files stay in Drive trash for 30 days.', 6000);
   } catch (e) {
-    steps.fail(e, 'form');
+    reportError(`delete: ${steps.current()}`, e, { plant: rec.id });
+    steps.fail(e);
   } finally {
     S.busy = false;
   }
@@ -734,10 +1200,13 @@ async function deletePlant(tokenP, rec) {
 // Settings
 // --------------------------------------------------------------------------
 function openSettings() {
+  closeMenu();
   const form = $('#settings-form');
-  const st = S.catalog.settings;
-  for (const k of Object.keys(DEFAULT_SETTINGS)) form.elements[k].value = st[k] ?? DEFAULT_SETTINGS[k];
-  $('#drive-folder-link').href = `https://drive.google.com/drive/folders/${S.folders.root}`;
+  const st = settings();
+  for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) form.elements[k].value = st[k] ?? DEFAULT_SETTINGS[k];
+  const size = form.querySelector(`input[name="sign_size"][value="${st.sign_size || 'A5'}"]`);
+  if (size) size.checked = true;
+  pushNav();
   show('settings');
 }
 
@@ -745,20 +1214,23 @@ function onSubmitSettings(ev) {
   ev.preventDefault();
   const form = $('#settings-form');
   const next = {};
-  for (const k of Object.keys(DEFAULT_SETTINGS)) next[k] = form.elements[k].value.trim();
+  for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) next[k] = form.elements[k].value.trim();
+  next.sign_size = form.querySelector('input[name="sign_size"]:checked')?.value || 'A5';
   const tokenP = ensureToken();
   (async () => {
+    const steps = progress(['Checking Google sign-in', 'Saving settings'], 'Saving settings…');
     try {
       await tokenP;
-      loading('Saving settings…');
+      steps.next();
       await mutateCatalog((c) => { c.settings = { ...c.settings, ...next }; });
-      renderList();
-      show('list');
+      steps.next();
+      steps.done();
+      if (!popNav()) showList();
       const n = Object.keys(S.catalog.plants).length;
-      toast(n ? 'Settings saved. New plants use them now. Use Settings → Rebuild all to update existing files.' : 'Settings saved.', 7000);
+      toast(n ? 'Settings saved. To update existing PDFs and signboards, use “Rebuild all files”.' : 'Settings saved.', 7000);
     } catch (e) {
-      show('settings');
-      toast(e.message, 7000);
+      reportError('settings', e);
+      steps.fail(e, 'Back to settings');
     }
   })();
 }
@@ -766,14 +1238,14 @@ function onSubmitSettings(ev) {
 function onRebuildTap() {
   if (S.busy) return;
   const items = plantsSorted();
-  if (!items.length) { toast('No plants yet.'); return; }
+  if (!items.length) { toast('There are no plants yet.'); return; }
   const tokenP = ensureToken();
   rebuildAll(tokenP, items);
 }
 
 async function rebuildAll(tokenP, items) {
   S.busy = true;
-  const steps = progress(['Checking Google sign-in', `Rebuilding 0 of ${items.length}`, 'Updating the plant list'], 'Rebuilding all files…');
+  const steps = progress(['Checking Google sign-in', `Rebuilding 0 of ${items.length}`, 'Updating the plant register'], 'Rebuilding all files…');
   const updated = [];
   const notes = [];
   try {
@@ -794,26 +1266,42 @@ async function rebuildAll(tokenP, items) {
     await mutateCatalog((c) => {
       for (const r of updated) {
         if (!c.plants[r.id]) continue;
-        const { pdfId, signId, photoId, url, signSize } = r;
-        Object.assign(c.plants[r.id], { pdfId, signId, photoId, url, signSize, rebuiltAt: nowIso() });
+        const { pdfId, signId, photoId, thumbId, url, signSize } = r;
+        Object.assign(c.plants[r.id], { pdfId, signId, photoId, thumbId, url, signSize, rebuiltAt: nowIso() });
       }
     });
     steps.next();
-    renderList();
-    show('list');
+    steps.done();
+    S.busy = false;
+    if (!popNav()) showList();
     toast(notes.length ? `Rebuilt, with ${notes.length} warning(s): ${notes.join(' | ')}` : `All ${items.length} plants rebuilt.`, 9000);
   } catch (e) {
     if (updated.length) {
       try {
         await mutateCatalog((c) => {
-          for (const r of updated) if (c.plants[r.id]) Object.assign(c.plants[r.id], { pdfId: r.pdfId, signId: r.signId, photoId: r.photoId, url: r.url });
+          for (const r of updated) {
+            if (c.plants[r.id]) Object.assign(c.plants[r.id], { pdfId: r.pdfId, signId: r.signId, photoId: r.photoId, thumbId: r.thumbId, url: r.url });
+          }
         });
       } catch { /* keep the original error */ }
     }
-    steps.fail(new Error(`${e.message} (${updated.length} of ${items.length} done; you can run Rebuild all again).`), 'settings');
+    reportError(`rebuild: ${steps.current()}`, e);
+    steps.fail(new Error(`${e.message} (${updated.length} of ${items.length} done; you can run “Rebuild all files” again).`), 'Back to settings');
   } finally {
     S.busy = false;
   }
+}
+
+// --------------------------------------------------------------------------
+// Account menu
+// --------------------------------------------------------------------------
+function openMenu() {
+  $('#account-menu').hidden = false;
+  $('#btn-account').setAttribute('aria-expanded', 'true');
+}
+function closeMenu() {
+  $('#account-menu').hidden = true;
+  $('#btn-account').setAttribute('aria-expanded', 'false');
 }
 
 // --------------------------------------------------------------------------
@@ -827,67 +1315,139 @@ async function afterSignIn() {
       S.email = info.email || '';
     } catch (e) { if (e instanceof AuthError) throw e; }
     await setupDrive();
-    $('#who-email').textContent = S.email || 'Signed in';
-    $('#who').hidden = false;
-    renderList();
-    show('list');
+    $('#account-email').textContent = S.email ? `Signed in as ${S.email}` : 'Signed in';
+    $('#account-initial').textContent = (S.email || 'U').charAt(0).toUpperCase();
+    $('#menu-drive').href = `https://drive.google.com/drive/folders/${S.folders.root}`;
+    $('#account').hidden = false;
+    showList();
   } catch (e) {
-    console.error(e);
+    reportError('sign in / open Drive folder', e);
     show('signin');
     toast(e.message, 8000);
   }
 }
 
 function signOut() {
+  closeMenu();
   try { if (S.token) google.accounts.oauth2.revoke(S.token, () => {}); } catch { /* ignore */ }
+  for (const u of S.thumbs.values()) URL.revokeObjectURL(u);
+  for (const u of S.photos.values()) URL.revokeObjectURL(u);
+  S.thumbs.clear();
+  S.photos.clear();
   Object.assign(S, { token: '', tokenExp: 0, email: '', folders: {}, catalogId: '', catalog: null, editing: null });
-  $('#who').hidden = true;
+  $('#account').hidden = true;
+  renderBrand();
   show('signin');
 }
 
 function wire() {
+  renderTypeChips();
+
   $('#btn-signin').onclick = () => {
     ensureToken().then(afterSignIn).catch((e) => toast(e.message, 7000));
   };
-  $('#btn-signout').onclick = signOut;
 
-  $('#btn-add').onclick = () => openForm(null);
+  // Account menu
+  $('#btn-account').onclick = (e) => {
+    e.stopPropagation();
+    if ($('#account-menu').hidden) openMenu(); else closeMenu();
+  };
+  document.addEventListener('click', (e) => {
+    if (!$('#account-menu').hidden && !e.target.closest('#account')) closeMenu();
+  });
+  $('#menu-settings').onclick = openSettings;
+  $('#menu-drive').onclick = closeMenu;
+  $('#menu-signout').onclick = signOut;
+
+  // Register
+  $('#fab').onclick = () => openForm(null);
+  $('#empty-add').onclick = () => openForm(null);
+  $('#empty-example').onclick = () => { openForm(null); fillExample(); };
   $('#search').oninput = renderList;
-  $('#btn-print').onclick = () => printSignboards(ensureToken(), filteredPlants());
+  $('#filters').onclick = (e) => {
+    const b = e.target.closest('[data-filter]');
+    if (!b) return;
+    S.filter = b.dataset.filter;
+    renderList();
+  };
+  $('#plant-list').onclick = (e) => {
+    const b = e.target.closest('.tag[data-id]');
+    if (b) openSheet(b.dataset.id);
+  };
+  $('#btn-print').onclick = () => {
+    const items = filteredPlants().sort((a, b) => (a.number || 0) - (b.number || 0));
+    printSignboards(ensureToken(), items);
+  };
+  $('#sort').onchange = (e) => {
+    S.sort = e.target.value;
+    try { localStorage.setItem('nqr-sort', S.sort); } catch { /* private mode */ }
+    renderList();
+  };
   $('#btn-csv').onclick = exportCsv;
-  $('#btn-settings').onclick = openSettings;
-  $('#plant-list').onclick = (ev) => {
-    const btn = ev.target.closest('button[data-act]');
-    if (!btn) return;
-    const rec = S.catalog.plants[btn.dataset.id];
-    if (!rec) return;
-    if (btn.dataset.act === 'edit') openForm(rec);
-    if (btn.dataset.act === 'sign') downloadSignboard(ensureToken(), rec);
+
+  // Sheet
+  $('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+  $('#sheet-sign').onclick = () => {
+    const p = S.catalog.plants[S.sheetId];
+    if (p) downloadSignboard(ensureToken(), p);
+  };
+  $('#sheet-share').onclick = () => {
+    const p = S.catalog.plants[S.sheetId];
+    if (p) shareLink(p);
+  };
+  $('#sheet-edit').onclick = () => {
+    const p = S.catalog.plants[S.sheetId];
+    if (!p) return;
+    S.pendingStamp = null;
+    hideSheet();
+    openForm(p, { noPush: true });
   };
 
+  // Form
+  const form = $('#plant-form');
+  form.addEventListener('input', () => { S.dirty = true; updatePreview(); });
+  form.addEventListener('change', () => { S.dirty = true; updatePreview(); });
+  form.onsubmit = onSubmitPlant;
+  $('#photo-empty').onclick = () => $('#in-camera').click();
   $('#btn-camera').onclick = () => $('#in-camera').click();
   $('#btn-gallery').onclick = () => $('#in-gallery').click();
   $('#in-camera').onchange = (e) => onPhotoChosen(e.target);
   $('#in-gallery').onchange = (e) => onPhotoChosen(e.target);
-  $('#plant-form').onsubmit = onSubmitPlant;
-  $('#btn-cancel').onclick = () => { renderList(); show('list'); };
+  $('#btn-back').onclick = leaveForm;
+  $('#btn-cancel').onclick = leaveForm;
+  $('#btn-example').onclick = fillExample;
   $('#btn-delete').onclick = onDeleteTap;
 
-  $('#done-sign').onclick = () => { if (S.lastSign) downloadBlob(S.lastSign.blob, S.lastSign.name); };
-  $('#done-next').onclick = () => openForm(null);
-  $('#done-list').onclick = () => { renderList(); show('list'); };
-
+  // Settings
   $('#settings-form').onsubmit = onSubmitSettings;
-  $('#settings-cancel').onclick = () => show('list');
+  $('#settings-back').onclick = () => { if (!popNav()) showList(); };
   $('#btn-rebuild').onclick = onRebuildTap;
 
-  window.addEventListener('beforeunload', (e) => {
-    if (S.busy) { e.preventDefault(); e.returnValue = ''; }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#account-menu').hidden) closeMenu();
+    else if (!$('#sheet').hidden) closeSheet();
   });
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => document.querySelectorAll('.board').forEach(fitBoard), 150);
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (S.busy || (S.view === 'form' && S.dirty)) { e.preventDefault(); e.returnValue = ''; }
+  });
+}
+
+function renderHeroBoard() {
+  renderBoard($('#hero-board'), {
+    number: 1, name_pa: EXAMPLE_PLANT.name_pa, name_en: EXAMPLE_PLANT.name_en, scientific: EXAMPLE_PLANT.scientific,
+    family: EXAMPLE_PLANT.family, type: EXAMPLE_PLANT.type,
+  }, { qr: qrSrc('https://drive.google.com/file/d/example-areca-palm/view') });
 }
 
 async function init() {
   wire();
+  renderHeroBoard();
   loading('Loading…');
   let cfg;
   try {
@@ -912,6 +1472,7 @@ async function init() {
     callback: () => {},
   });
   show('signin');
+  renderHeroBoard();
 }
 
 init();

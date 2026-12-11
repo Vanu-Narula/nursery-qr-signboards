@@ -3,210 +3,289 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1c4d2e">
+  <meta name="theme-color" content="#17362a">
   <title>Nursery QR Signboards</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Gurmukhi:wdth,wght@75..100,400..800&family=Source+Serif+4:ital,opsz,wght@1,8..60,400..600&display=swap">
   <link rel="stylesheet" href="/style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <img src="/icon-192.png" alt="" class="logo">
-      <div>
-        <strong>Nursery QR</strong>
-        <small lang="pa">ਨਰਸਰੀ ਸਾਈਨਬੋਰਡ</small>
+  <header class="appbar">
+    <div class="appbar-inner">
+      <a class="brand" href="/" aria-label="Nursery QR home">
+        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M20 35V18" />
+          <path d="M20 21c0-7 5-12 13-12-1 8-6 12-13 12Z" />
+          <path d="M20 26c0-6-4-10-11-10 1 7 5 10 11 10Z" />
+        </svg>
+        <span class="brand-text">
+          <span class="brand-title" id="brand-title">Nursery QR</span>
+          <span class="brand-sub" lang="pa" id="brand-sub">ਨਰਸਰੀ ਸਾਈਨਬੋਰਡ</span>
+        </span>
+      </a>
+      <div class="account" id="account" hidden>
+        <button class="account-btn" id="btn-account" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">
+          <span id="account-initial">R</span>
+        </button>
+        <div class="menu" id="account-menu" role="menu" hidden>
+          <p class="menu-email" id="account-email"></p>
+          <button type="button" role="menuitem" id="menu-settings">Settings</button>
+          <a role="menuitem" id="menu-drive" target="_blank" rel="noopener">Open the Drive folder</a>
+          <button type="button" role="menuitem" id="menu-signout">Sign out</button>
+        </div>
       </div>
-    </div>
-    <div class="who" id="who" hidden>
-      <span id="who-email"></span>
-      <button class="btn tiny ghost-light" id="btn-signout" type="button">Sign out</button>
     </div>
   </header>
 
   <main>
     <!-- Loading -->
-    <section id="view-loading" class="view">
-      <div class="card center"><div class="spinner"></div><p id="loading-text" class="muted">Loading…</p></div>
+    <section id="view-loading" class="view view-center">
+      <div class="leaf-spinner" aria-hidden="true"></div>
+      <p id="loading-text" class="muted">Loading…</p>
     </section>
 
     <!-- Server not configured -->
-    <section id="view-setup" class="view" hidden>
-      <div class="card">
-        <h2>Almost ready</h2>
-        <p id="setup-text">The server has no Google client ID yet. In Vercel, open this project's
-          <b>Settings → Environment Variables</b>, add <code>GOOGLE_CLIENT_ID</code>, then redeploy.
-          The README explains how to get the ID.</p>
-      </div>
+    <section id="view-setup" class="view view-narrow" hidden>
+      <h1 class="page-title">Almost ready</h1>
+      <p id="setup-text">The server has no Google client ID yet. In Vercel, open this project's
+        Settings, then Environment Variables, add <code>GOOGLE_CLIENT_ID</code> and redeploy.</p>
     </section>
 
     <!-- Sign in -->
-    <section id="view-signin" class="view" hidden>
-      <div class="card hero">
-        <h1>Plant signboards with QR codes</h1>
-        <p>Take a photo, type the plant's name and description, and the app will:</p>
+    <section id="view-signin" class="view signin" hidden>
+      <div class="signin-copy">
+        <h1 class="signin-title">Give every plant in the nursery its own signboard</h1>
+        <p class="signin-pa" lang="pa">ਨਰਸਰੀ ਦੇ ਹਰ ਪੌਦੇ ਲਈ QR ਕੋਡ ਵਾਲਾ ਸਾਈਨਬੋਰਡ</p>
         <ol class="howto">
-          <li>make the plant's information PDF (Punjabi + English),</li>
-          <li>save it in your Google Drive with a public link,</li>
-          <li>make a printable signboard whose QR code opens that PDF.</li>
+          <li>Photograph the plant and type its names.</li>
+          <li>The app saves a Punjabi and English PDF in Google Drive.</li>
+          <li>Print the signboard. Visitors scan it to read about the plant.</li>
         </ol>
-        <button id="btn-signin" class="btn primary big" type="button">Sign in with Google</button>
-        <p class="muted small">Everything is saved in a folder called <b>Nursery QR Signboards</b> in your own Google Drive.
-          The app can only see files it created there.</p>
+        <button id="btn-signin" class="btn btn-primary btn-lg" type="button">Sign in with Google</button>
+        <p class="fine">Files go to the <b>Nursery QR Signboards</b> folder of the Google account you sign in with.
+          The app can't see anything else in that Drive.</p>
+      </div>
+      <div class="signin-art" aria-hidden="true">
+        <div class="stake">
+          <div class="board" id="hero-board"></div>
+          <div class="stake-post"></div>
+        </div>
       </div>
     </section>
 
-    <!-- Plant list -->
+    <!-- Plant register -->
     <section id="view-list" class="view" hidden>
-      <div class="toolbar">
-        <button id="btn-add" class="btn primary" type="button">+ Add plant</button>
+      <div class="register-head">
+        <h1 class="page-title" id="register-title">Plant register</h1>
+        <div class="register-tools">
+          <button id="btn-print" class="btn btn-quiet" type="button">Print signboards</button>
+          <button id="btn-csv" class="btn btn-quiet" type="button">Export list</button>
+        </div>
+      </div>
+      <label class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <span class="sr-only">Search plants</span>
         <input id="search" type="search" placeholder="Search by name or number" autocomplete="off">
+      </label>
+      <div class="filters" id="filters" role="group" aria-label="Filter by plant type"></div>
+      <div class="list-bar" id="list-bar">
+        <p class="register-count" id="count"></p>
+        <label class="sort">
+          <span class="sr-only">Sort plants</span>
+          <select id="sort">
+            <option value="new">Newest first</option>
+            <option value="number">By number</option>
+            <option value="az">A to Z</option>
+          </select>
+        </label>
       </div>
-      <div class="toolbar secondary">
-        <span id="count" class="muted"></span>
-        <span class="spacer"></span>
-        <button id="btn-print" class="btn small" type="button">Print signboards</button>
-        <button id="btn-csv" class="btn small ghost" type="button">Export list</button>
-        <button id="btn-settings" class="btn small ghost" type="button">Settings</button>
+      <ul id="plant-list" class="tags"></ul>
+      <div id="empty" class="empty" hidden>
+        <div class="empty-tag" aria-hidden="true"><span></span></div>
+        <h2>No plants yet</h2>
+        <p>Add the first plant to make its PDF and signboard.</p>
+        <div class="row-center">
+          <button class="btn btn-primary" type="button" id="empty-add">Add plant</button>
+          <button class="btn btn-quiet" type="button" id="empty-example">Try with an example plant</button>
+        </div>
       </div>
-      <ul id="plant-list" class="plant-list"></ul>
-      <div id="empty" class="card empty" hidden>
-        <p>No plants yet.</p>
-        <p class="muted">Tap <b>+ Add plant</b> to make the first signboard.</p>
-      </div>
+      <p id="no-results" class="no-results" hidden></p>
     </section>
 
     <!-- Add / edit plant -->
-    <section id="view-form" class="view" hidden>
-      <form id="plant-form" class="card" novalidate>
+    <section id="view-form" class="view view-form" hidden>
+      <form id="plant-form" novalidate>
         <div class="form-head">
-          <h2 id="form-title">Add plant</h2>
-          <span id="form-number" class="pill" hidden></span>
+          <button type="button" class="icon-btn" id="btn-back" aria-label="Back to the list">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>
+          </button>
+          <h1 id="form-title">New plant</h1>
+          <span id="form-number" class="no-stamp" hidden></span>
         </div>
 
-        <div class="photo-box" id="photo-box">
-          <img id="photo-preview" alt="Plant photo" hidden>
-          <div id="photo-empty" class="photo-empty">No photo yet</div>
-        </div>
-        <div class="row">
-          <button type="button" class="btn" id="btn-camera">Take photo</button>
-          <button type="button" class="btn ghost" id="btn-gallery">Choose from gallery</button>
-          <input type="file" id="in-camera" accept="image/*" capture="environment" hidden>
-          <input type="file" id="in-gallery" accept="image/*" hidden>
+        <button type="button" class="example-btn" id="btn-example">Try it with an example plant: Areca palm</button>
+        <div class="form-grid">
+          <div class="form-a">
+            <div class="photo" id="photo">
+              <img id="photo-preview" alt="Plant photo" hidden>
+              <button type="button" class="photo-empty" id="photo-empty">
+                <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 16h7l3-5h12l3 5h7v22H8z"/><circle cx="24" cy="26" r="7"/></svg>
+                <span class="photo-empty-text">Take a photo of the plant</span>
+                <span class="photo-empty-pa" lang="pa">ਪੌਦੇ ਦੀ ਫੋਟੋ ਖਿੱਚੋ</span>
+              </button>
+              <div class="photo-actions">
+                <button type="button" class="btn btn-small btn-on-photo" id="btn-camera">Take photo</button>
+                <button type="button" class="btn btn-small btn-on-photo" id="btn-gallery">From gallery</button>
+              </div>
+              <input type="file" id="in-camera" accept="image/*" capture="environment" hidden>
+              <input type="file" id="in-gallery" accept="image/*" hidden>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span class="field-label">Punjabi name <span lang="pa">ਪੰਜਾਬੀ ਨਾਮ</span></span>
+                <input name="name_pa" lang="pa" maxlength="120" placeholder="ਅਰੇਕਾ ਪਾਮ" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">English name <span class="req" aria-hidden="true">required</span></span>
+                <input name="name_en" maxlength="120" placeholder="Areca palm" autocomplete="off" required>
+              </label>
+              <label class="field">
+                <span class="field-label">Scientific name</span>
+                <input name="scientific" class="input-sci" maxlength="120" placeholder="Dypsis lutescens" autocomplete="off" spellcheck="false">
+              </label>
+            </div>
+          </div>
+
+          <aside class="form-side">
+            <p class="side-label">The signboard will look like this</p>
+            <div class="board" id="preview-board"></div>
+          </aside>
+
+          <div class="form-c fields">
+            <label class="field">
+              <span class="field-label">Family</span>
+              <input name="family" maxlength="80" placeholder="Arecaceae" autocomplete="off" spellcheck="false">
+            </label>
+            <fieldset class="field">
+              <legend class="field-label">Type of plant</legend>
+              <div class="type-chips" id="type-chips"></div>
+            </fieldset>
+            <label class="field">
+              <span class="field-label">About the plant in Punjabi <span lang="pa">ਜਾਣਕਾਰੀ</span></span>
+              <textarea name="desc_pa" lang="pa" rows="6" maxlength="8000" placeholder="ਇਹ ਪੌਦਾ…"></textarea>
+            </label>
+            <label class="field">
+              <span class="field-label">About the plant in English</span>
+              <textarea name="desc_en" rows="6" maxlength="8000" placeholder="Uses, flowering season, where it grows…"></textarea>
+              <span class="hint">Start a line with a dash (-) to make it a bullet point in the PDF.</span>
+            </label>
+            <p id="form-warning" class="warning" hidden></p>
+            <div class="danger-zone" id="danger" hidden>
+              <button type="button" class="btn btn-danger btn-small" id="btn-delete">Delete this plant</button>
+              <p class="fine">Its files move to Drive trash, and its printed QR code stops working.</p>
+            </div>
+          </div>
         </div>
 
-        <label>Punjabi name <span lang="pa" class="muted">ਪੰਜਾਬੀ ਨਾਮ</span>
-          <input name="name_pa" lang="pa" maxlength="120" placeholder="ਨਿੰਮ" autocomplete="off">
-        </label>
-        <label>English name <span class="req">*</span>
-          <input name="name_en" maxlength="120" placeholder="Neem" autocomplete="off" required>
-        </label>
-        <label>Scientific name
-          <input name="scientific" maxlength="120" placeholder="Azadirachta indica" autocomplete="off" autocapitalize="sentences">
-        </label>
-        <div class="grid2">
-          <label>Family
-            <input name="family" maxlength="80" placeholder="Meliaceae" autocomplete="off">
-          </label>
-          <label>Type
-            <select name="type">
-              <option value="">—</option>
-              <option value="tree">Tree · ਰੁੱਖ</option>
-              <option value="shrub">Shrub · ਝਾੜੀ</option>
-              <option value="herb">Herb · ਬੂਟੀ</option>
-              <option value="climber">Climber · ਵੇਲ</option>
-              <option value="grass">Grass / Bamboo · ਘਾਹ / ਬਾਂਸ</option>
-              <option value="palm">Palm · ਪਾਮ</option>
-              <option value="other">Other · ਹੋਰ</option>
-            </select>
-          </label>
-        </div>
-        <label>Description in Punjabi <span lang="pa" class="muted">ਜਾਣਕਾਰੀ</span>
-          <textarea name="desc_pa" lang="pa" rows="6" maxlength="8000"></textarea>
-        </label>
-        <label>Description in English
-          <textarea name="desc_en" rows="6" maxlength="8000"></textarea>
-        </label>
-        <p class="hint">Tip: start a line with <b>-</b> to make it a bullet point in the PDF.</p>
-        <p id="form-warning" class="warning" hidden></p>
-
-        <div class="row actions">
-          <button type="submit" class="btn primary big" id="btn-save">Save &amp; make PDF</button>
-          <button type="button" class="btn ghost" id="btn-cancel">Cancel</button>
-        </div>
-        <div class="danger-zone" id="danger" hidden>
-          <button type="button" class="btn danger small" id="btn-delete">Delete this plant</button>
-          <p class="muted small">Deleting moves its files to Drive trash. The printed QR code will stop working.</p>
+        <div class="form-bar">
+          <button type="button" class="btn btn-quiet" id="btn-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-save">Save and make PDF</button>
         </div>
       </form>
     </section>
 
-    <!-- Progress -->
-    <section id="view-progress" class="view" hidden>
-      <div class="card">
-        <h2 id="progress-title">Saving…</h2>
-        <ol id="steps" class="steps"></ol>
-        <p id="progress-error" class="error" hidden></p>
-        <div class="row" id="progress-actions" hidden>
-          <button type="button" class="btn primary" id="btn-progress-back">Back</button>
-        </div>
-        <p class="muted small" id="progress-keep">Keep this page open until it finishes.</p>
-      </div>
-    </section>
-
-    <!-- Done -->
-    <section id="view-done" class="view" hidden>
-      <div class="card done">
-        <div class="tick">✓</div>
-        <h2>Saved</h2>
-        <p id="done-name" class="done-name"></p>
-        <div class="row wrap">
-          <a class="btn primary" id="done-pdf" target="_blank" rel="noopener">Open plant PDF</a>
-          <button class="btn" id="done-sign" type="button">Download signboard</button>
-        </div>
-        <ul id="done-notes" class="notes"></ul>
-        <p class="muted small">The QR code always opens the same PDF link, so if you edit this plant later the printed board keeps working.</p>
-        <div class="row">
-          <button class="btn primary" id="done-next" type="button">+ Add next plant</button>
-          <button class="btn ghost" id="done-list" type="button">Back to list</button>
-        </div>
-      </div>
-    </section>
-
     <!-- Settings -->
-    <section id="view-settings" class="view" hidden>
-      <form id="settings-form" class="card" novalidate>
-        <h2>Settings</h2>
-        <p class="muted">These names are printed at the top of every PDF and signboard.</p>
-        <label>Department (Punjabi)<input name="org_pa" lang="pa" maxlength="90"></label>
-        <label>Department (English)<input name="org_en" maxlength="90"></label>
-        <label>Nursery name (Punjabi)<input name="nursery_pa" lang="pa" maxlength="90"></label>
-        <label>Nursery name (English)<input name="nursery_en" maxlength="90"></label>
-        <label>Signboard size
-          <select name="sign_size">
-            <option value="A5">A5 – 210 × 148 mm</option>
-            <option value="A4">A4 – 297 × 210 mm</option>
-            <option value="A6">A6 – 148 × 105 mm</option>
-          </select>
-        </label>
-        <div class="row actions">
-          <button type="submit" class="btn primary">Save settings</button>
-          <button type="button" class="btn ghost" id="settings-cancel">Cancel</button>
+    <section id="view-settings" class="view view-narrow" hidden>
+      <form id="settings-form" novalidate>
+        <div class="form-head">
+          <button type="button" class="icon-btn" id="settings-back" aria-label="Back to the list">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>
+          </button>
+          <h1>Settings</h1>
         </div>
-        <hr>
-        <h3>Rebuild every PDF and signboard</h3>
-        <p class="muted small">Use this after changing the names or size above. Links and QR codes stay the same,
-          so boards already printed keep working. It takes a few seconds per plant.</p>
-        <button type="button" class="btn" id="btn-rebuild">Rebuild all</button>
-        <hr>
-        <p><a id="drive-folder-link" target="_blank" rel="noopener">Open the Nursery QR Signboards folder in Google Drive ↗</a></p>
+        <p class="muted">These names are printed at the top of every PDF and signboard.</p>
+        <div class="fields">
+          <label class="field"><span class="field-label">Department in Punjabi</span><input name="org_pa" lang="pa" maxlength="90"></label>
+          <label class="field"><span class="field-label">Department in English</span><input name="org_en" maxlength="90"></label>
+          <label class="field"><span class="field-label">Nursery name in Punjabi</span><input name="nursery_pa" lang="pa" maxlength="90"></label>
+          <label class="field"><span class="field-label">Nursery name in English</span><input name="nursery_en" maxlength="90"></label>
+          <fieldset class="field">
+            <legend class="field-label">Signboard size</legend>
+            <div class="sizes">
+              <label class="size"><input type="radio" name="sign_size" value="A6"><span class="size-sheet" style="--w:148"></span><span class="size-name">A6</span><span class="size-mm">148 × 105 mm</span></label>
+              <label class="size"><input type="radio" name="sign_size" value="A5"><span class="size-sheet" style="--w:210"></span><span class="size-name">A5</span><span class="size-mm">210 × 148 mm</span></label>
+              <label class="size"><input type="radio" name="sign_size" value="A4"><span class="size-sheet" style="--w:297"></span><span class="size-name">A4</span><span class="size-mm">297 × 210 mm</span></label>
+            </div>
+          </fieldset>
+        </div>
+        <div class="row">
+          <button type="submit" class="btn btn-primary">Save settings</button>
+        </div>
+        <section class="rebuild">
+          <h2>Update existing PDFs and signboards</h2>
+          <p class="muted">After changing the names or size above, rebuild every plant's files.
+            Links and QR codes stay the same, so boards already printed keep working.</p>
+          <button type="button" class="btn btn-quiet" id="btn-rebuild">Rebuild all files</button>
+        </section>
       </form>
     </section>
   </main>
 
-  <div id="toast" class="toast" role="status" hidden></div>
+  <button class="fab" id="fab" type="button" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <span>Add plant</span>
+  </button>
+
+  <!-- Plant detail sheet -->
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <button class="icon-btn sheet-close" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <p class="saved-banner" id="sheet-saved" hidden>Saved. Scan the QR code with another phone to see what visitors will see.</p>
+      <div class="sheet-grid">
+        <div class="sheet-photo" id="sheet-photo"><img id="sheet-img" alt=""></div>
+        <div class="sheet-info">
+          <span class="no-stamp" id="sheet-no"></span>
+          <h2 class="sheet-pa" lang="pa" id="sheet-title"></h2>
+          <p class="sheet-en" id="sheet-en"></p>
+          <p class="sheet-sci" id="sheet-sci"></p>
+          <div class="chips" id="sheet-chips"></div>
+        </div>
+        <div class="sheet-qr">
+          <img id="sheet-qr" alt="QR code that opens this plant's PDF">
+          <p class="fine">Scan to check the PDF</p>
+        </div>
+      </div>
+      <ul class="notes" id="sheet-notes"></ul>
+      <div class="sheet-actions">
+        <a class="btn btn-primary" id="sheet-pdf" target="_blank" rel="noopener">Open PDF</a>
+        <button class="btn btn-quiet" type="button" id="sheet-sign">Download signboard</button>
+        <button class="btn btn-quiet" type="button" id="sheet-share">Share link</button>
+        <button class="btn btn-quiet" type="button" id="sheet-edit">Edit plant</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Progress -->
+  <div class="overlay" id="progress" hidden>
+    <div class="progress-card" role="status" aria-live="polite">
+      <div class="leaf-spinner" id="progress-spinner" aria-hidden="true"></div>
+      <h2 id="progress-title">Saving…</h2>
+      <ol id="steps" class="steps"></ol>
+      <p id="progress-error" class="error" hidden></p>
+      <button type="button" class="btn btn-primary" id="progress-back" hidden>Back to the form</button>
+      <p class="fine" id="progress-keep">Keep this page open until it finishes.</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
