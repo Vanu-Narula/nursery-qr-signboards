@@ -76,6 +76,7 @@ const S = {
   tokenClient: null,
   token: '',
   tokenExp: 0,
+  tokenPromise: null,
   email: '',
   folders: {},
   catalogId: '',
@@ -247,6 +248,7 @@ window.addEventListener('popstate', () => {
   if (S.selecting) { S.selecting = false; S.selected.clear(); renderList(); return; }
   if (S.view === 'form' || S.view === 'settings') {
     if (S.view === 'form' && S.dirty && !window.confirm('Discard the changes to this plant?')) { pushNav(); return; }
+    if (S.view === 'form') clearFormDraft();
     S.dirty = false;
     showList();
   }
@@ -284,8 +286,37 @@ function waitForGoogle(timeout = 15000) {
   });
 }
 
+// --------------------------------------------------------------------------
+// Staying signed in. Google's sign-in tokens last one hour and can't be made
+// longer, so the app (1) keeps the token on this device until it expires, so a
+// page reload doesn't sign you out, and (2) quietly gets a new one on your next
+// tap once it has under 10 minutes left, while you are working.
+// --------------------------------------------------------------------------
+const SESSION_KEY = 'nqr-session';
+const EMAIL_KEY = 'nqr-email';
+const RENEW_BEFORE = 10 * 60 * 1000;
+
+function saveSession() {
+  try {
+    if (S.token) localStorage.setItem(SESSION_KEY, JSON.stringify({ token: S.token, exp: S.tokenExp }));
+    if (S.email) localStorage.setItem(EMAIL_KEY, S.email);
+  } catch { /* private mode: sign-in lasts until the page closes */ }
+}
+function loadSession() {
+  try {
+    const v = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return { token: v?.token || '', exp: Number(v?.exp) || 0, email: localStorage.getItem(EMAIL_KEY) || '' };
+  } catch { return { token: '', exp: 0, email: '' }; }
+}
+function forgetToken() {
+  S.token = '';
+  S.tokenExp = 0;
+  try { localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+}
+
 function requestToken() {
-  return new Promise((resolve, reject) => {
+  if (S.tokenPromise) return S.tokenPromise;
+  S.tokenPromise = new Promise((resolve, reject) => {
     S.tokenClient.callback = (resp) => {
       if (resp.error) return reject(new Error(resp.error_description || resp.error));
       if (!google.accounts.oauth2.hasGrantedAllScopes(resp, DRIVE_SCOPE)) {
@@ -293,6 +324,7 @@ function requestToken() {
       }
       S.token = resp.access_token;
       S.tokenExp = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
+      saveSession();
       resolve(S.token);
     };
     S.tokenClient.error_callback = (err) => {
@@ -305,14 +337,29 @@ function requestToken() {
     const opts = { prompt: '' };
     if (S.email) opts.login_hint = S.email;
     S.tokenClient.requestAccessToken(opts);
-  });
+  }).finally(() => { S.tokenPromise = null; });
+  return S.tokenPromise;
 }
 
 // Call this synchronously at the very start of a tap handler, so a sign-in
 // pop-up (if one is needed) is allowed by the browser.
 function ensureToken() {
-  if (S.token && Date.now() < S.tokenExp - 5 * 60 * 1000) return Promise.resolve(S.token);
+  if (S.token && Date.now() < S.tokenExp - RENEW_BEFORE) return Promise.resolve(S.token);
   return requestToken();
+}
+
+// While someone is using the app, renew the sign-in on their next tap once it
+// is close to expiring, so it never runs out in the middle of a save.
+function renewOnTap(ev) {
+  if (!S.catalog || !S.token || S.tokenPromise || S.view === 'signin') return;
+  if (Date.now() < S.tokenExp - RENEW_BEFORE) return;
+  if (!ev.target.closest('button, a, label, [role="button"], .tag')) return;
+  // Taps that open their own tab (ChatGPT, Claude, a PDF) don't need Drive, and
+  // the browser allows only one new window per tap.
+  if (ev.target.closest('[data-ai], #ai-copy, a[target="_blank"]')) return;
+  requestToken()
+    .then(() => { const list = $('#plant-list'); if (list) attachThumbs(list); })
+    .catch(() => { /* the next action asks again */ });
 }
 
 // --------------------------------------------------------------------------
@@ -339,7 +386,7 @@ async function gfetch(url, opts = {}) {
     }
     if ((r.status === 429 || r.status >= 500) && attempt < tries) { await sleep(1200 * attempt); continue; }
     if (r.status === 401) {
-      S.token = '';
+      forgetToken();
       throw new AuthError('Your Google sign-in has expired. Tap the button again to sign in.');
     }
     if (!r.ok) {
@@ -1060,6 +1107,7 @@ function readForm() {
 }
 
 function updatePreview() {
+  if (S.dirty) scheduleFormDraft();
   const data = readForm();
   const qr = S.editing ? plantUrl(S.editing) : '';
   renderBoard($('#preview-board'), data, { qr: qr ? qrSrc(qr) : '', placeholder: true });
@@ -1074,6 +1122,7 @@ function openForm(rec, { noPush = false } = {}) {
   S.editing = rec || null;
   S.draft = null;
   S.photo = null;
+  S.photoDataUrl = null;
   S.photoLoading = null;
   S.warnedNoPhoto = false;
   S.dirty = false;
@@ -1110,9 +1159,83 @@ function openForm(rec, { noPush = false } = {}) {
   updatePreview();
 }
 
+// --------------------------------------------------------------------------
+// What you type in the form is kept on this device until you save or discard
+// it, so a page reload (common on phones after using the camera or switching
+// to ChatGPT) doesn't lose it.
+// --------------------------------------------------------------------------
+const DRAFT_KEY = 'nqr-form-draft';
+const DRAFT_MAX_AGE = 12 * 60 * 60 * 1000;
+let draftTimer = 0;
+
+function scheduleFormDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveFormDraft, 400);
+}
+
+function saveFormDraft() {
+  clearTimeout(draftTimer);
+  if (S.view !== 'form' || !S.dirty) return;
+  const fields = readForm();
+  fields.ai_answer = $('#ai-answer').value;
+  const draft = {
+    at: Date.now(),
+    editingId: S.editing?.id || null,
+    saving: S.draft ? { id: S.draft.id, number: S.draft.number, rec: S.draft.rec } : null,
+    fields,
+    photo: S.photo?.changed ? S.photoDataUrl || null : null,
+    hadPhoto: Boolean(S.photo?.changed),
+  };
+  const write = (d) => localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+  try {
+    write(draft);
+  } catch {
+    try { write({ ...draft, photo: null }); } catch { /* storage full or private mode */ }
+  }
+}
+
+function clearFormDraft() {
+  clearTimeout(draftTimer);
+  try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+}
+
+async function restoreFormDraft() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch { d = null; }
+  if (!d) return;
+  if (!d.fields || Date.now() - (d.at || 0) > DRAFT_MAX_AGE) { clearFormDraft(); return; }
+  const rec = d.editingId ? S.catalog.plants[d.editingId] : null;
+  if (d.editingId && !rec) { clearFormDraft(); return; }
+  if (!rec && d.saving && S.catalog.plants[d.saving.id]) { clearFormDraft(); return; } // that save did finish
+  openForm(rec);
+  const form = $('#plant-form');
+  for (const f of PLANT_FIELDS) {
+    if (f === 'type') continue;
+    form.elements[f].value = d.fields[f] || '';
+  }
+  const typeInput = form.querySelector(`input[name="type"][value="${d.fields.type || ''}"]`);
+  if (typeInput) typeInput.checked = true;
+  $('#ai-answer').value = d.fields.ai_answer || '';
+  if (d.saving) S.draft = d.saving;
+  if (d.photo) {
+    try {
+      const blob = await (await fetch(d.photo)).blob();
+      S.photo = { blob, changed: true };
+      S.photoDataUrl = d.photo;
+      setPhotoPreview(blob);
+    } catch { /* photo could not be restored; the rest still is */ }
+  }
+  S.dirty = true;
+  updatePreview();
+  toast(d.hadPhoto && !S.photo
+    ? 'Brought back what you were typing before the page reloaded. Take the photo again.'
+    : 'Brought back what you were typing before the page reloaded.', 7000);
+}
+
 function leaveForm() {
   if (S.dirty && !window.confirm('Discard the changes to this plant?')) return;
   S.dirty = false;
+  clearFormDraft();
   if (!popNav()) showList();
 }
 
@@ -1125,8 +1248,10 @@ async function onPhotoChosen(input) {
   try {
     const blob = await compressImage(file);
     S.photo = { blob, changed: true };
+    S.photoDataUrl = blob.size < 2_000_000 ? await blobToDataUrl(blob) : null;
     S.dirty = true;
     setPhotoPreview(blob);
+    saveFormDraft();
     $('#form-warning').hidden = true;
   } catch (e) {
     setPhotoPreview(S.photo?.blob || null);
@@ -1194,6 +1319,7 @@ async function savePlant(tokenP, data) {
       for (const k of ['photoId', 'thumbId', 'pdfId', 'url', 'signId']) if (prev[k]) rec[k] = prev[k];
     }
     S.draft = { id: rec.id, number, rec };
+    saveFormDraft();
     if (S.photoLoading) await S.photoLoading;
 
     const result = await buildAndUpload(rec, {
@@ -1210,6 +1336,7 @@ async function savePlant(tokenP, data) {
     steps.next();
     S.dirty = false;
     S.draft = null;
+    clearFormDraft();
     S.editing = result.rec;
     S.lastSign = { id: result.rec.id, blob: result.signBlob, name: `${fileBase(result.rec)} - signboard.pdf` };
     S.pendingStamp = result.rec.id;
@@ -1447,6 +1574,7 @@ async function deletePlants(tokenP, recs, after = () => {}) {
 
 // After deleting from the card or the form, go back to the list.
 function backToList() {
+  clearFormDraft();
   if (!popNav()) { hideSheet(); showList(); }
 }
 
@@ -1756,6 +1884,7 @@ async function afterSignIn() {
     try {
       const info = await (await gfetch('https://www.googleapis.com/oauth2/v3/userinfo')).json();
       S.email = info.email || '';
+      saveSession();
     } catch (e) { if (e instanceof AuthError) throw e; }
     await setupDrive();
     $('#account-email').textContent = S.email ? `Signed in as ${S.email}` : 'Signed in';
@@ -1763,11 +1892,25 @@ async function afterSignIn() {
     $('#menu-drive').href = `https://drive.google.com/drive/folders/${S.folders.root}`;
     $('#account').hidden = false;
     showList();
+    restoreFormDraft();
   } catch (e) {
+    if (e instanceof AuthError) {
+      // A remembered sign-in that Google no longer accepts: just ask again.
+      forgetToken();
+      showSignin();
+      return;
+    }
     reportError('sign in / open Drive folder', e);
-    show('signin');
+    showSignin();
     toast(e.message, 8000);
   }
+}
+
+function showSignin() {
+  const email = S.email || loadSession().email;
+  $('#signin-as').hidden = !email;
+  $('#signin-as').textContent = email ? `Last signed in as ${email}` : '';
+  show('signin');
 }
 
 function signOut() {
@@ -1777,15 +1920,19 @@ function signOut() {
   for (const u of S.photos.values()) URL.revokeObjectURL(u);
   S.thumbs.clear();
   S.photos.clear();
-  Object.assign(S, { token: '', tokenExp: 0, email: '', folders: {}, catalogId: '', catalog: null, editing: null });
+  Object.assign(S, { email: '', folders: {}, catalogId: '', catalog: null, editing: null });
+  forgetToken();
+  clearFormDraft();
+  try { localStorage.removeItem(EMAIL_KEY); } catch { /* ignore */ }
   $('#account').hidden = true;
   renderBrand();
-  show('signin');
+  showSignin();
 }
 
 function wire() {
   renderTypeChips();
 
+  document.addEventListener('click', renewOnTap, true);
   $('#btn-signin').onclick = () => {
     ensureToken().then(afterSignIn).catch((e) => toast(e.message, 7000));
   };
@@ -1976,8 +2123,16 @@ async function init() {
     scope: SCOPES,
     callback: () => {},
   });
-  show('signin');
   renderHeroBoard();
+  const saved = loadSession();
+  S.email = saved.email;
+  if (saved.token && saved.exp - Date.now() > 2 * 60 * 1000) {
+    S.token = saved.token;
+    S.tokenExp = saved.exp;
+    afterSignIn();
+    return;
+  }
+  showSignin();
 }
 
 init();
