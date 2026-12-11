@@ -20,10 +20,10 @@ OUT = ROOT / "samples"
 OUT.mkdir(exist_ok=True)
 
 SETTINGS = {
-    "org_en": "Forest Department",
-    "org_pa": "ਜੰਗਲਾਤ ਵਿਭਾਗ",
+    "org_en": "Punjab Forest Department",
+    "org_pa": "ਪੰਜਾਬ ਜੰਗਲਾਤ ਵਿਭਾਗ",
     "nursery_en": "Forest Nursery",
-    "nursery_pa": "ਨਰਸਰੀ",
+    "nursery_pa": "ਜੰਗਲਾਤ ਨਰਸਰੀ",
 }
 
 NEEM = {
