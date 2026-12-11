@@ -155,6 +155,14 @@ main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 120px; }
   width: auto; min-height: 36px; padding: 4px 30px 4px 12px; border-radius: 999px; font-size: .95rem; font-weight: 600; color: var(--deodar);
   appearance: none; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%2317362a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 8px center / 18px no-repeat;
 }
+.register-nursery { margin: 4px 0 0; color: var(--deodar-2); font-weight: 600; }
+.register-nursery span { font-weight: 500; color: var(--ink-2); margin-left: 4px; }
+.register-nursery:empty { display: none; }
+.nudge {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  background: #fff5d6; border-left: 4px solid var(--sarson); border-radius: 8px; padding: 12px 14px; margin: 0 0 14px;
+}
+.nudge p { margin: 0; flex: 1 1 260px; font-size: .95rem; }
 .register-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 .register-tools .btn { min-height: 40px; padding: 8px 14px; font-size: var(--step--1); }
 

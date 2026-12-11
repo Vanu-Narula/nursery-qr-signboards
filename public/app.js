@@ -1,4 +1,4 @@
-/* Nursery QR Signboards: admin web app.
+/* Nursery QR Signboards (Punjab Forest Department): admin web app.
  *
  * Runs in the browser. Google Drive work is done here with the admin's own
  * Google sign-in (scope: drive.file, so the app only sees files it created).
@@ -20,10 +20,10 @@ const SCOPES = `${DRIVE_SCOPE} https://www.googleapis.com/auth/userinfo.email`;
 const ROOT_NAME = 'Nursery QR Signboards';
 const MAX_BOARDS_PER_FILE = 400;
 const DEFAULT_SETTINGS = {
-  org_en: 'Forest Department',
-  org_pa: 'ਜੰਗਲਾਤ ਵਿਭਾਗ',
+  org_en: 'Punjab Forest Department',
+  org_pa: 'ਪੰਜਾਬ ਜੰਗਲਾਤ ਵਿਭਾਗ',
   nursery_en: 'Forest Nursery',
-  nursery_pa: 'ਨਰਸਰੀ',
+  nursery_pa: 'ਜੰਗਲਾਤ ਨਰਸਰੀ',
   sign_size: 'A5',
 };
 const PLANT_FIELDS = ['name_pa', 'name_en', 'scientific', 'family', 'type', 'desc_pa', 'desc_en'];
@@ -436,11 +436,16 @@ async function ensureFolder(role, name, parent) {
 // --------------------------------------------------------------------------
 // Catalog (the list of plants), stored as one JSON file in Drive
 // --------------------------------------------------------------------------
+// Names saved by the first version of the app, before it was set up for Punjab.
+const OLD_DEFAULTS = { org_en: 'Forest Department', org_pa: 'ਜੰਗਲਾਤ ਵਿਭਾਗ', nursery_pa: 'ਨਰਸਰੀ' };
+
 function normalizeCatalog(c) {
   c = c && typeof c === 'object' ? c : {};
+  const st = { ...DEFAULT_SETTINGS, ...(c.settings || {}) };
+  for (const [k, v] of Object.entries(OLD_DEFAULTS)) if (st[k] === v) st[k] = DEFAULT_SETTINGS[k];
   return {
     version: 1,
-    settings: { ...DEFAULT_SETTINGS, ...(c.settings || {}) },
+    settings: st,
     nextNumber: Number(c.nextNumber) > 0 ? Number(c.nextNumber) : 1,
     plants: c.plants && typeof c.plants === 'object' ? c.plants : {},
     updatedAt: c.updatedAt || null,
@@ -686,8 +691,13 @@ function renderBoard(el, p, opts) {
 // --------------------------------------------------------------------------
 function renderBrand() {
   const st = settings();
-  $('#brand-title').textContent = st.nursery_en || 'Nursery QR';
-  $('#brand-sub').textContent = st.nursery_pa || 'ਨਰਸਰੀ ਸਾਈਨਬੋਰਡ';
+  $('#brand-title').textContent = st.org_en || 'Punjab Forest Department';
+  $('#brand-sub').textContent = st.org_pa || 'ਪੰਜਾਬ ਜੰਗਲਾਤ ਵਿਭਾਗ';
+  const nursery = [st.nursery_en, st.nursery_pa].filter(Boolean);
+  $('#register-nursery').innerHTML = nursery.length
+    ? `${esc(st.nursery_en || '')}${st.nursery_pa ? ` <span lang="pa">${esc(st.nursery_pa)}</span>` : ''}`
+    : '';
+  $('#name-nudge').hidden = !S.catalog || (st.nursery_en !== DEFAULT_SETTINGS.nursery_en && Boolean(st.nursery_en));
 }
 
 function plantsSorted() {
@@ -1356,6 +1366,10 @@ function wire() {
     if (!$('#account-menu').hidden && !e.target.closest('#account')) closeMenu();
   });
   $('#menu-settings').onclick = openSettings;
+  $('#nudge-settings').onclick = () => {
+    openSettings();
+    setTimeout(() => $('#settings-form').elements.nursery_en.focus(), 50);
+  };
   $('#menu-drive').onclick = closeMenu;
   $('#menu-signout').onclick = signOut;
 
