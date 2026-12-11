@@ -29,12 +29,32 @@ const DEFAULT_SETTINGS = {
 };
 // The five signboard designs (same ids as nursery/pdfs.py TEMPLATES).
 const TEMPLATES = [
-  ['classic', 'Classic green', 'ਕਲਾਸਿਕ ਹਰਾ', 'Green header, white board. Clear and familiar.'],
-  ['forest', 'Deep forest', 'ਗੂੜ੍ਹਾ ਹਰਾ', 'Dark green board with yellow lines. Stands out among plants.'],
-  ['sarson', 'Sarson yellow', 'ਸਰ੍ਹੋਂ ਪੀਲਾ', 'Bright yellow band. Easy to spot from a path.'],
-  ['herbarium', 'Herbarium label', 'ਹਰਬੇਰੀਅਮ ਲੇਬਲ', 'Cream card with a double border, like a botanical label.'],
-  ['bigqr', 'Big QR', 'ਵੱਡਾ QR', 'Largest QR code, for boards scanned from a distance.'],
+  ['classic', 'Classic green', 'ਕਲਾਸਿਕ ਹਰਾ', 'Green header, white board. Clear and familiar.', 'light'],
+  ['sarson', 'Sarson yellow', 'ਸਰ੍ਹੋਂ ਪੀਲਾ', 'Bright yellow band. Easy to spot from a path.', 'light'],
+  ['herbarium', 'Herbarium label', 'ਹਰਬੇਰੀਅਮ ਲੇਬਲ', 'Cream card with a double border, like a botanical label.', 'light'],
+  ['minimal', 'Simple white', 'ਸਾਦਾ ਚਿੱਟਾ', 'Plain white with a green edge. Nothing but the names and QR.', 'light'],
+  ['leaf', 'Leaf', 'ਪੱਤਾ', 'Pale green with a large leaf drawn behind the names.', 'light'],
+  ['forest', 'Deep forest', 'ਗੂੜ੍ਹਾ ਹਰਾ', 'Dark green board with yellow lines. Stands out among plants.', 'dark'],
+  ['bigqr', 'Big QR', 'ਵੱਡਾ QR', 'Largest QR code, for boards scanned from a distance.', 'dark'],
+  ['phulkari', 'Phulkari', 'ਫੁਲਕਾਰੀ', 'Deep red with a gold diamond border, like Punjabi phulkari.', 'dark'],
+  ['wood', 'Wooden board', 'ਲੱਕੜ ਦਾ ਬੋਰਡ', 'Brown wood grain with cream lettering, like a carved sign.', 'dark'],
+  ['slate', 'Slate', 'ਸਲੇਟੀ', 'Blue-grey board, names at the top, department along the foot.', 'dark'],
 ];
+const THEMES = [
+  ['light', 'Light boards', 'Dark text on a pale board.'],
+  ['dark', 'Dark boards', 'Light text on a dark board.'],
+];
+// What the plant is grown for (same keys as nursery/pdfs.py PLANT_USES).
+const USES = [
+  ['herbal', 'Herbal', 'ਔਸ਼ਧੀ'],
+  ['ornamental', 'Ornamental', 'ਸਜਾਵਟੀ'],
+  ['timber', 'Timber', 'ਇਮਾਰਤੀ ਲੱਕੜ'],
+];
+const USE_MAP = Object.fromEntries(USES.map((u) => [u[0], u]));
+const plantUses = (p) => {
+  const got = new Set(Array.isArray(p?.uses) ? p.uses : []);
+  return USES.map((u) => u[0]).filter((k) => got.has(k));
+};
 const TEMPLATE_IDS = TEMPLATES.map((t) => t[0]);
 const currentTemplate = () => (TEMPLATE_IDS.includes(settings().sign_template) ? settings().sign_template : 'classic');
 const currentSize = () => settings().sign_size || 'A5';
@@ -64,6 +84,7 @@ const EXAMPLE_PLANT = {
     + "- ਘਰ ਦੇ ਅੰਦਰ ਅਤੇ ਬਾਹਰ ਛਾਂ ਵਾਲੀ ਥਾਂ 'ਤੇ ਚੰਗਾ ਵਧਦਾ ਹੈ।\n"
     + '- ਤੇਜ਼ ਪਰ ਸਿੱਧੀ ਨਾ ਪੈਣ ਵਾਲੀ ਧੁੱਪ, ਨਮ ਮਿੱਟੀ ਅਤੇ ਨਿਯਮਤ ਪਾਣੀ ਪਸੰਦ ਕਰਦਾ ਹੈ।\n'
     + '- ਸਰਦੀਆਂ ਵਿੱਚ ਕੋਰੇ ਤੋਂ ਬਚਾਓ।',
+  uses: ['ornamental'],
   desc_en: 'Areca palm is a graceful ornamental palm with clusters of slender, golden-green stems and arching, feather-like fronds.\n'
     + '- Native to Madagascar.\n'
     + '- Grows well indoors and in shaded spots outdoors.\n'
@@ -163,6 +184,8 @@ function pickPlant(rec, withDescriptions = true) {
     if (!withDescriptions && f.startsWith('desc_')) continue;
     p[f] = rec[f] || '';
   }
+  p.uses = plantUses(rec);
+  p.photo_credit = rec.photo_credit || '';
   return p;
 }
 
@@ -709,9 +732,11 @@ function boardHtml(p, { qr = '', placeholder = false, template = null, st = sett
   const head1 = [st.org_pa, st.nursery_pa].filter(Boolean).join(' · ');
   const head2 = [st.org_en, st.nursery_en].filter(Boolean).join(' · ');
   const ph = (v, fallback) => (v ? esc(v) : `<span class="board-placeholder">${fallback}</span>`);
+  const uses = plantUses(p);
   const rows = [
     p.family ? ['Family / ਪਰਿਵਾਰ', p.family] : null,
     t ? ['Type / ਕਿਸਮ', `${t[1]} · ${t[2]}`] : null,
+    uses.length ? ['Used as / ਵਰਤੋਂ', uses.map((u) => `${USE_MAP[u][1]} ${USE_MAP[u][2]}`).join(', ')] : null,
   ].filter(Boolean);
   return `<div class="board-in tpl-${tpl}">
     <div class="board-head">
@@ -720,6 +745,7 @@ function boardHtml(p, { qr = '', placeholder = false, template = null, st = sett
     </div>
     <div class="board-names">
       <div class="board-main">
+        ${uses.length ? `<div class="board-uses">${uses.map((u) => `<span class="use-${u}"><span lang="pa">${USE_MAP[u][2]}</span> · ${USE_MAP[u][1]}</span>`).join('')}</div>` : ''}
         <div class="board-pa" lang="pa">${placeholder ? ph(p.name_pa, 'ਪੰਜਾਬੀ ਨਾਮ') : esc(p.name_pa)}</div>
         <div class="board-en">${placeholder ? ph(p.name_en, 'English name') : esc(p.name_en)}</div>
         ${p.scientific || placeholder ? `<div class="board-sci">${placeholder ? ph(p.scientific, 'Scientific name') : esc(p.scientific)}</div>` : ''}
@@ -794,25 +820,35 @@ function plantsForList() {
 
 function matchesSearch(p, q) {
   if (!q) return true;
-  return [p.name_en, p.name_pa, p.scientific, p.family].some((v) => String(v || '').toLowerCase().includes(q));
+  const uses = plantUses(p).flatMap((u) => USE_MAP[u].slice(1));
+  return [p.name_en, p.name_pa, p.scientific, p.family, ...uses].some((v) => String(v || '').toLowerCase().includes(q));
 }
 
 function filteredPlants() {
   const q = $('#search').value.trim().toLowerCase();
-  return plantsForList().filter((p) => matchesSearch(p, q) && (S.filter === 'all' || (p.type || 'none') === S.filter));
+  const ok = (p) => {
+    if (S.filter === 'all') return true;
+    if (S.filter.startsWith('use:')) return plantUses(p).includes(S.filter.slice(4));
+    return (p.type || 'none') === S.filter;
+  };
+  return plantsForList().filter((p) => matchesSearch(p, q) && ok(p));
 }
 
 function renderFilters() {
   const all = plantsSorted();
   const counts = {};
-  for (const p of all) counts[p.type || 'none'] = (counts[p.type || 'none'] || 0) + 1;
+  for (const p of all) {
+    counts[p.type || 'none'] = (counts[p.type || 'none'] || 0) + 1;
+    for (const u of plantUses(p)) counts[`use:${u}`] = (counts[`use:${u}`] || 0) + 1;
+  }
   if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
   const chips = [['all', 'All', '', all.length]];
   for (const [key, en, pa] of TYPES) if (counts[key]) chips.push([key, en, pa, counts[key]]);
   if (counts.none) chips.push(['none', 'No type', '', counts.none]);
+  for (const [key, en, pa] of USES) if (counts[`use:${key}`]) chips.push([`use:${key}`, en, pa, counts[`use:${key}`]]);
   $('#filters').hidden = all.length < 2 || chips.length < 3;
   $('#filters').innerHTML = chips.map(([key, en, pa, n]) => `
-    <button type="button" class="filter" data-filter="${key}" aria-pressed="${S.filter === key}">
+    <button type="button" class="filter${key.startsWith('use:') ? ` filter-use use-${key.slice(4)}` : ''}" data-filter="${key}" aria-pressed="${S.filter === key}">
       ${esc(en)}${pa ? ` <span lang="pa">${esc(pa)}</span>` : ''} <span class="n">${n}</span>
     </button>`).join('');
 }
@@ -982,6 +1018,9 @@ function exportCsv() {
   const cols = [
     ['Punjabi name', (p) => p.name_pa], ['English name', (p) => p.name_en],
     ['Scientific name', (p) => p.scientific], ['Family', (p) => p.family], ['Type', (p) => TYPE_MAP[p.type]?.[1] || ''],
+    ['Used as', (p) => plantUses(p).map((u) => USE_MAP[u][1]).join(', ')],
+    ['Punjabi description', (p) => p.desc_pa], ['English description', (p) => p.desc_en],
+    ['Photo credit', (p) => p.photo_credit],
     ['Plant PDF link (QR)', plantUrl],
     ['Signboard file', (p) => (p.signId ? pdfUrl(p.signId) : '')],
     ['Added on', (p) => (p.createdAt || '').slice(0, 10)],
@@ -1012,6 +1051,7 @@ function openSheet(id, { saved = false, notes = [] } = {}) {
   $('#sheet-chips').innerHTML = [
     p.family ? `<span class="chip">${esc(p.family)}</span>` : '',
     t ? `<span class="chip">${esc(t[1])} <span lang="pa">${esc(t[2])}</span></span>` : '',
+    ...plantUses(p).map((u) => `<span class="chip chip-use use-${u}">${esc(USE_MAP[u][1])} <span lang="pa">${esc(USE_MAP[u][2])}</span></span>`),
   ].join('');
   $('#sheet-qr').src = url ? qrSrc(url) : '';
   $('#sheet-pdf').href = url || '#';
@@ -1071,6 +1111,26 @@ async function shareLink(p) {
 // --------------------------------------------------------------------------
 // Add / edit form
 // --------------------------------------------------------------------------
+function renderUseChips() {
+  $('#use-chips').innerHTML = USES.map(([key, en, pa]) => `
+    <label class="type-chip use-chip use-${key}">
+      <input type="checkbox" name="uses" value="${key}">
+      <span>${esc(en)} <i lang="pa">${esc(pa)}</i></span>
+    </label>`).join('');
+}
+
+function setUses(form, uses) {
+  const want = new Set(uses || []);
+  form.querySelectorAll('input[name="uses"]').forEach((i) => { i.checked = want.has(i.value); });
+}
+
+function setPhotoCredit(credit) {
+  const form = $('#plant-form');
+  form.elements.photo_credit.value = credit || '';
+  $('#photo-credit').hidden = !credit;
+  $('#photo-credit').textContent = credit ? `Photo: ${credit}. Taking your own photo replaces it.` : '';
+}
+
 function renderTypeChips() {
   $('#type-chips').innerHTML = [['', 'Not set', '']].concat(TYPES).map(([key, en, pa]) => `
     <label class="type-chip">
@@ -1103,6 +1163,8 @@ function readForm() {
   const form = $('#plant-form');
   const data = {};
   for (const f of PLANT_FIELDS) data[f] = (form.elements[f].value || '').trim();
+  data.uses = [...form.querySelectorAll('input[name="uses"]:checked')].map((i) => i.value);
+  data.photo_credit = form.elements.photo_credit.value.trim();
   return data;
 }
 
@@ -1134,6 +1196,8 @@ function openForm(rec, { noPush = false } = {}) {
   }
   const typeInput = form.querySelector(`input[name="type"][value="${rec?.type || ''}"]`);
   if (typeInput) typeInput.checked = true;
+  setUses(form, plantUses(rec));
+  setPhotoCredit(rec?.photo_credit || '');
   $('#form-title').textContent = rec ? 'Edit plant' : 'New plant';
   $('#danger').hidden = !rec;
   $('#btn-example').hidden = Boolean(rec);
@@ -1215,6 +1279,8 @@ async function restoreFormDraft() {
   }
   const typeInput = form.querySelector(`input[name="type"][value="${d.fields.type || ''}"]`);
   if (typeInput) typeInput.checked = true;
+  setUses(form, d.fields.uses);
+  setPhotoCredit(d.fields.photo_credit || '');
   $('#ai-answer').value = d.fields.ai_answer || '';
   if (d.saving) S.draft = d.saving;
   if (d.photo) {
@@ -1249,6 +1315,7 @@ async function onPhotoChosen(input) {
     const blob = await compressImage(file);
     S.photo = { blob, changed: true };
     S.photoDataUrl = blob.size < 2_000_000 ? await blobToDataUrl(blob) : null;
+    setPhotoCredit('');
     S.dirty = true;
     setPhotoPreview(blob);
     saveFormDraft();
@@ -1267,6 +1334,7 @@ function fillExample() {
     form.elements[f].value = EXAMPLE_PLANT[f];
   }
   form.querySelector(`input[name="type"][value="${EXAMPLE_PLANT.type}"]`).checked = true;
+  setUses(form, EXAMPLE_PLANT.uses);
   S.dirty = true;
   updatePreview();
   toast('Example filled in. Add any photo, then save.');
@@ -1408,7 +1476,8 @@ Reply in exactly this format and nothing else:
 [PUNJABI]
 (Punjabi text)
 [ENGLISH]
-(English text)`;
+(English text)
+[USE] (the ones that fit, from: herbal, ornamental, timber)`;
 }
 
 async function copyText(text) {
@@ -1454,8 +1523,14 @@ async function askAi(site) {
 // [ENGLISH] format the question asks for, and falls back to sorting the
 // paragraphs by script when the AI used its own headings.
 function parseAiAnswer(raw) {
-  const text = String(raw || '').replace(/\r/g, '').trim();
+  let text = String(raw || '').replace(/\r/g, '').trim();
   if (!text) return null;
+  let uses = [];
+  const useLine = text.match(/^[ \t*_`]*\[USE\][ \t*_`]*[:：]?(.*)$/im);
+  if (useLine) {
+    uses = parseUses(useLine[1]);
+    text = text.replace(useLine[0], '').trim();
+  }
   const marker = /^[ \t#*>_`\-]*\[?\s*(punjabi|ਪੰਜਾਬੀ|english|ਅੰਗਰੇਜ਼ੀ)(?:\s+(?:text|version|description))?\s*\]?\s*[:：]?[ \t*_`]*$/gim;
   const parts = { pa: [], en: [] };
   const hits = [...text.matchAll(marker)];
@@ -1481,7 +1556,7 @@ function parseAiAnswer(raw) {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  const out = { pa: tidy(parts.pa), en: tidy(parts.en) };
+  const out = { pa: tidy(parts.pa), en: tidy(parts.en), uses };
   return out.pa || out.en ? out : null;
 }
 
@@ -1493,6 +1568,7 @@ function fillFromAi() {
   const apply = () => {
     if (res.pa) form.elements.desc_pa.value = res.pa;
     if (res.en) form.elements.desc_en.value = res.en;
+    if (res.uses.length && !form.querySelector('input[name="uses"]:checked')) setUses(form, res.uses);
     box.value = '';
     S.dirty = true;
     updatePreview();
@@ -1511,6 +1587,234 @@ function fillFromAi() {
     });
   } else {
     apply();
+  }
+}
+
+// --------------------------------------------------------------------------
+// Adding plants from a spreadsheet (CSV). Same columns as "Export list", plus
+// an optional photo link (an image on the web, e.g. Wikimedia Commons).
+// --------------------------------------------------------------------------
+function parseUses(text) {
+  const out = new Set();
+  for (const part of String(text || '').toLowerCase().split(/[,;/|+&]+|\band\b/)) {
+    const v = part.trim();
+    if (!v) continue;
+    if (/herb|medic|ਔਸ਼ਧ|ਜੜੀ/.test(v)) out.add('herbal');
+    if (/ornament|ਸਜਾਵ/.test(v)) out.add('ornamental');
+    if (/timber|wood|ਲੱਕੜ/.test(v)) out.add('timber');
+  }
+  return USES.map((u) => u[0]).filter((k) => out.has(k));
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  const s = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (quoted) {
+      if (ch === '"' && s[i + 1] === '"') { field += '"'; i += 1; } else if (ch === '"') quoted = false; else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(field); field = ''; } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && s[i + 1] === '\n') i += 1;
+      row.push(field); field = '';
+      if (row.some((v) => v.trim())) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((v) => v.trim())) rows.push(row);
+  return rows;
+}
+
+const IMPORT_COLUMNS = [
+  ['photo_credit', /photo\s*credit|credit/i],
+  ['photo_url', /photo\s*(link|url)|image\s*(link|url)|^photo$/i],
+  ['desc_pa', /punjabi\s*desc|ਪੰਜਾਬੀ\s*ਜਾਣਕਾਰੀ/i],
+  ['desc_en', /english\s*desc|^description$/i],
+  ['name_pa', /punjabi\s*name|ਪੰਜਾਬੀ\s*ਨਾਮ/i],
+  ['name_en', /english\s*name|common\s*name|^name$/i],
+  ['scientific', /scientific|botanical/i],
+  ['family', /^family/i],
+  ['uses', /used\s*as|^uses?$|category/i],
+  ['type', /^type|plant\s*type|ਕਿਸਮ/i],
+];
+
+function plantTypeKey(v) {
+  const t = String(v || '').trim().toLowerCase();
+  if (!t) return '';
+  const hit = TYPES.find(([key, en, pa]) => t === key || t === en.toLowerCase() || t === pa || en.toLowerCase().split(' / ').includes(t));
+  return hit ? hit[0] : '';
+}
+
+function readImportFile(text) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw new Error('The file has no plant rows. The first row should be the column names.');
+  const header = rows[0].map((h) => h.trim());
+  const col = {};
+  for (const [key, re] of IMPORT_COLUMNS) {
+    const i = header.findIndex((h, n) => re.test(h) && !Object.values(col).includes(n));
+    if (i >= 0) col[key] = i;
+  }
+  if (col.name_en == null) throw new Error('No "English name" column was found in the first row of the file.');
+  const get = (r, k) => (col[k] == null ? '' : String(r[col[k]] || '').trim());
+  const items = [];
+  for (const r of rows.slice(1)) {
+    const name_en = get(r, 'name_en');
+    if (!name_en) continue;
+    const url = get(r, 'photo_url');
+    items.push({
+      name_en,
+      name_pa: get(r, 'name_pa'),
+      scientific: get(r, 'scientific'),
+      family: get(r, 'family'),
+      type: plantTypeKey(get(r, 'type')),
+      uses: parseUses(get(r, 'uses')),
+      desc_pa: get(r, 'desc_pa'),
+      desc_en: get(r, 'desc_en'),
+      photo_url: /^https:\/\//.test(url) ? url : '',
+      photo_credit: get(r, 'photo_credit'),
+    });
+  }
+  return items;
+}
+
+const plantKey = (p) => (p.scientific || p.name_en || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+async function onImportFile(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  let items;
+  try {
+    items = readImportFile(await file.text());
+  } catch (e) {
+    toast(e.message, 7000);
+    return;
+  }
+  const have = new Set(Object.values(S.catalog.plants).flatMap((p) => [plantKey(p), (p.name_en || '').trim().toLowerCase()]));
+  const fresh = [];
+  for (const it of items) {
+    const k = plantKey(it);
+    if (have.has(k) || have.has(it.name_en.toLowerCase())) continue;
+    have.add(k);
+    fresh.push(it);
+  }
+  const skipped = items.length - fresh.length;
+  if (!fresh.length) {
+    toast(items.length ? `All ${items.length} plants in this file are already in the register.` : 'No plants with an English name were found in the file.', 7000);
+    return;
+  }
+  const mins = Math.max(1, Math.round(fresh.length * 8 / 60));
+  askConfirm({
+    title: `Add ${fresh.length} plant${fresh.length === 1 ? '' : 's'}?`,
+    body: `From "${file.name}". Each plant gets its PDF, QR link and signboard in Google Drive.`
+      + (skipped ? `\n${skipped} plant${skipped === 1 ? ' is' : 's are'} already in the register and will be skipped.` : '')
+      + `\nThis takes about ${mins} minute${mins === 1 ? '' : 's'}. Keep this page open; if it stops, choose the file again to finish.`,
+    ok: `Add ${fresh.length} plant${fresh.length === 1 ? '' : 's'}`,
+    danger: false,
+    onConfirm: () => importPlants(ensureToken(), fresh),
+  });
+}
+
+// A photo link may be a Wikipedia article (its main photo is used), a Wikimedia
+// Commons file page, or a direct link to an image. For Wikipedia and Commons the
+// photographer and licence are looked up so the PDF can credit them.
+async function resolvePhotoLink(link) {
+  const u = new URL(link);
+  const wiki = /(^|\.)wikipedia\.org$/.test(u.hostname);
+  const commons = u.hostname === 'commons.wikimedia.org';
+  if (!(wiki || commons) || !u.pathname.startsWith('/wiki/')) return { src: link, credit: '' };
+  const api = (host, params) => fetch(`https://${host}/w/api.php?${new URLSearchParams({ origin: '*', format: 'json', formatversion: '2', ...params })}`)
+    .then((r) => { if (!r.ok) throw new Error(`photo lookup ${r.status}`); return r.json(); });
+  let title = decodeURIComponent(u.pathname.slice(6)).replace(/_/g, ' ');
+  let file = /^(file|image):/i.test(title) ? title.replace(/^[^:]+:/, '') : null;
+  if (!file) {
+    const j = await api(u.hostname, { action: 'query', redirects: '1', prop: 'pageimages', piprop: 'name', titles: title });
+    file = j.query?.pages?.[0]?.pageimage;
+    if (!file) throw new Error('that page has no photo');
+  }
+  const j = await api(u.hostname, { action: 'query', prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: '1280', titles: `File:${file}` });
+  const ii = j.query?.pages?.[0]?.imageinfo?.[0];
+  if (!ii) throw new Error('photo not found');
+  const meta = ii.extmetadata || {};
+  const text = (html) => {
+    const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
+  };
+  let artist = text(meta.Artist?.value).replace(/^(photo(graph)? by|own work by|by)\s+/i, '').replace(/https?:\S+/g, '').trim();
+  if (artist.length > 70) artist = `${artist.slice(0, 67).replace(/\s+\S*$/, '')}…`;
+  let lic = text(meta.LicenseShortName?.value);
+  if (/public domain/i.test(lic)) lic = 'public domain';
+  const credit = [artist, lic].filter(Boolean).join(', ') + ', via Wikimedia Commons';
+  return { src: ii.thumburl || ii.url, credit };
+}
+
+async function fetchPhoto(url) {
+  const r = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error(`photo ${r.status}`);
+  const blob = await r.blob();
+  if (!/^image\//.test(blob.type)) throw new Error('not an image');
+  return compressImage(new File([blob], 'photo', { type: blob.type }));
+}
+
+async function importPlants(tokenP, items) {
+  S.busy = true;
+  const steps = progress(['Checking Google sign-in', `Adding 0 of ${items.length}`, 'Finishing'], 'Adding plants…');
+  const added = [];
+  const failed = [];
+  const noPhoto = [];
+  try {
+    await tokenP;
+    steps.next();
+    let number = (await fetchCatalog()).nextNumber;
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      steps.label(`Adding ${i + 1} of ${items.length}: ${it.name_en}`);
+      if (Date.now() > S.tokenExp - 2 * 60 * 1000) throw new AuthError('Your Google sign-in ran out. Choose the file again to add the rest.');
+      const { photo_url: photoUrl, ...fields } = it;
+      let photoBlob = null;
+      if (photoUrl) {
+        try {
+          const { src, credit } = await resolvePhotoLink(photoUrl);
+          photoBlob = await fetchPhoto(src);
+          if (!fields.photo_credit) fields.photo_credit = credit;
+        } catch { noPhoto.push(it.name_en); }
+      }
+      if (!photoBlob) fields.photo_credit = '';
+      const now = nowIso();
+      const rec = { ...fields, id: newId(), number, createdAt: now, updatedAt: now };
+      try {
+        const res = await buildAndUpload(rec, { photoBlob, photoChanged: Boolean(photoBlob) });
+        await mutateCatalog((c) => {
+          c.plants[res.rec.id] = res.rec;
+          c.nextNumber = Math.max(c.nextNumber, number + 1);
+        });
+        number += 1;
+        added.push(res.rec);
+      } catch (e) {
+        if (e instanceof AuthError) throw e;
+        failed.push(`${it.name_en} (${e.message})`);
+        reportError('import plant', e, { plant: it.name_en });
+      }
+    }
+    steps.next();
+    steps.done();
+    S.busy = false;
+    S.lastSign = null;
+    if (!popNav()) showList(); else renderList();
+    const parts = [`${added.length} plant${added.length === 1 ? '' : 's'} added.`];
+    if (noPhoto.length) parts.push(`No photo for: ${noPhoto.join(', ')}.`);
+    if (failed.length) parts.push(`Not added: ${failed.join('; ')}. Choose the file again to retry them.`);
+    toast(parts.join(' '), failed.length || noPhoto.length ? 15000 : 7000);
+  } catch (e) {
+    reportError(`import: ${steps.current()}`, e, { count: added.length });
+    steps.fail(new Error(`${e.message} (${added.length} of ${items.length} added; choose the file again to add the rest).`), 'Close');
+    renderList();
+  } finally {
+    S.busy = false;
   }
 }
 
@@ -1721,13 +2025,18 @@ function renderTemplatePicker() {
   const qr = qrSrc(plantUrl(sample) || 'https://drive.google.com/file/d/sample/view');
   const st = {};
   for (const k of ['org_pa', 'org_en', 'nursery_pa', 'nursery_en']) st[k] = form.elements[k].value.trim();
-  $('#templates').innerHTML = TEMPLATES.map(([id, en, pa, about]) => `
+  const option = ([id, en, pa, about]) => `
     <label class="tpl-option">
       <input type="radio" name="sign_template" value="${id}" ${id === chosen ? 'checked' : ''}>
       <div class="board">${boardHtml(sample, { qr, template: id, st })}</div>
       <span class="tpl-name">${esc(en)} <span lang="pa">${esc(pa)}</span></span>
       <span class="hint">${esc(about)}</span>
-    </label>`).join('');
+    </label>`;
+  $('#templates').innerHTML = THEMES.map(([theme, title, about]) => `
+    <div class="tpl-group">
+      <h3 class="tpl-group-title">${esc(title)} <span>${esc(about)}</span></h3>
+      <div class="templates">${TEMPLATES.filter((t) => t[4] === theme).map(option).join('')}</div>
+    </div>`).join('');
 }
 
 function onSubmitSettings(ev) {
@@ -1931,6 +2240,7 @@ function signOut() {
 
 function wire() {
   renderTypeChips();
+  renderUseChips();
 
   document.addEventListener('click', renewOnTap, true);
   $('#btn-signin').onclick = () => {
@@ -2073,6 +2383,8 @@ function wire() {
   $('#settings-back').onclick = () => { if (!popNav()) showList(); };
   $('#btn-rebuild').onclick = onRebuildTap;
   $('#btn-cleanup').onclick = onCleanupTap;
+  $('#btn-import').onclick = () => { if (!S.busy) $('#in-import').click(); };
+  $('#in-import').onchange = (e) => onImportFile(e.target);
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;

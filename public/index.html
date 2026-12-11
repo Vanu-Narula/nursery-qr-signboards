@@ -159,6 +159,8 @@
               <input type="file" id="in-camera" accept="image/*" capture="environment" hidden>
               <input type="file" id="in-gallery" accept="image/*" hidden>
             </div>
+            <p class="photo-credit" id="photo-credit" hidden></p>
+            <input type="hidden" name="photo_credit">
             <div class="fields">
               <label class="field">
                 <span class="field-label">Punjabi name <span lang="pa">ਪੰਜਾਬੀ ਨਾਮ</span></span>
@@ -188,6 +190,11 @@
             <fieldset class="field">
               <legend class="field-label">Type of plant</legend>
               <div class="type-chips" id="type-chips"></div>
+            </fieldset>
+            <fieldset class="field">
+              <legend class="field-label">Used as <span lang="pa">ਵਰਤੋਂ</span></legend>
+              <div class="type-chips use-chips" id="use-chips"></div>
+              <span class="hint">Tick all that apply. They show as coloured tags on the signboard and in the PDF.</span>
             </fieldset>
             <section class="ai-help" id="ai-help" aria-labelledby="ai-title">
               <h3 id="ai-title">Write the descriptions with ChatGPT or Claude</h3>
@@ -254,7 +261,7 @@
           <fieldset class="field">
             <legend class="field-label">Signboard design</legend>
             <span class="hint">Every signboard is printed in this design. You can change it any time.</span>
-            <div class="templates" id="templates"></div>
+            <div id="templates"></div>
           </fieldset>
           <fieldset class="field">
             <legend class="field-label">Signboard size</legend>
@@ -274,6 +281,16 @@
             A new design or size only needs the signboards updated, which the plant list offers after you save.
             Links and QR codes stay the same, so boards already printed keep working.</p>
           <button type="button" class="btn btn-quiet" id="btn-rebuild">Rebuild all files</button>
+        </section>
+        <section class="rebuild">
+          <h2>Add plants from a spreadsheet</h2>
+          <p class="muted">Add many plants at once from a CSV file (Excel or Google Sheets: File → Save as / Download → CSV).
+            Columns: <i>English name</i> (required), <i>Punjabi name</i>, <i>Scientific name</i>, <i>Family</i>, <i>Type</i>,
+            <i>Used as</i> (Herbal, Ornamental, Timber), <i>Punjabi description</i>, <i>English description</i>, and optionally
+            <i>Photo link</i> and <i>Photo credit</i>. <b>Export list</b> on the plant list gives a file in this layout.
+            Plants already in the register are skipped.</p>
+          <input type="file" id="in-import" accept=".csv,text/csv" hidden>
+          <button type="button" class="btn btn-quiet" id="btn-import">Choose a CSV file</button>
         </section>
         <section class="rebuild">
           <h2>Clean up leftover files</h2>

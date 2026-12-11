@@ -381,7 +381,89 @@ main.selecting { padding-bottom: 180px; }
 .tpl-bigqr .board-pa { font-size: 9.5cqw; }
 .tpl-bigqr .board-en { font-size: 5.2cqw; }
 
+/* Use tags on the board (Herbal / Ornamental / Timber) */
+.board-uses { display: flex; flex-wrap: wrap; gap: .9cqw; margin-bottom: 1.6cqw; }
+.board-uses > span { font-size: 2.55cqw; font-weight: 700; line-height: 1; padding: .9cqw 1.5cqw; border-radius: 99px; color: #fff; white-space: nowrap; }
+.board-uses .use-herbal { background: #287634; }
+.board-uses .use-ornamental { background: #a82a68; }
+.board-uses .use-timber { background: #7c4c22; }
+.tpl-forest .board-uses > span, .tpl-phulkari .board-uses > span, .tpl-wood .board-uses > span, .tpl-slate .board-uses > span { background: #fbf6e8; }
+.tpl-forest .use-herbal, .tpl-phulkari .use-herbal, .tpl-wood .use-herbal, .tpl-slate .use-herbal { color: #287634; }
+.tpl-forest .use-ornamental, .tpl-phulkari .use-ornamental, .tpl-wood .use-ornamental, .tpl-slate .use-ornamental { color: #a82a68; }
+.tpl-forest .use-timber, .tpl-phulkari .use-timber, .tpl-wood .use-timber, .tpl-slate .use-timber { color: #7c4c22; }
+.tpl-herbarium .board-uses { display: none; }
+
+/* 6. Simple white */
+.tpl-minimal { border: 0; border-radius: 0; box-shadow: inset 2.15cqw 0 0 var(--deodar), 0 0 0 1px var(--line); grid-template-rows: 13cqw minmax(0, 1fr); }
+.tpl-minimal .board-head { background: none; color: var(--deodar); padding: 2.6cqw 4.8cqw 0 6.7cqw; }
+.tpl-minimal .board-head::after { content: ""; height: .22cqw; background: var(--neem); margin-top: 1.2cqw; }
+.tpl-minimal .board-org-pa { font-size: 3.1cqw; }
+.tpl-minimal .board-org-en { color: var(--ink-2); opacity: 1; font-size: 2.3cqw; }
+.tpl-minimal .board-names { padding-left: 6.7cqw; }
+.tpl-minimal .board-pa { font-size: 12cqw; }
+
+/* 7. Leaf */
+.tpl-leaf {
+  --c-pa: var(--deodar);
+  background: #f3f8ee url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='rotate(-32 50 50)'%3E%3Cpath d='M2 50 C 22 22, 78 18, 98 50 C 78 82, 22 78, 2 50 Z' fill='%23e2eed7'/%3E%3Cpath d='M-10 50 H 96' stroke='%23d2e4c4' stroke-width='1.2'/%3E%3Cpath d='M28 50 L 40 36 M28 50 L 40 64 M44 50 L 56 34 M44 50 L 56 66 M60 50 L 72 37 M60 50 L 72 63' stroke='%23d2e4c4' stroke-width='0.8'/%3E%3C/g%3E%3C/svg%3E") no-repeat -8cqw 22cqw / 62cqw 62cqw;
+  border: .45cqw solid var(--neem); border-radius: 4cqw;
+  box-shadow: inset 0 0 0 1.9cqw #f3f8ee;
+  grid-template-rows: 14cqw minmax(0, 1fr);
+}
+.tpl-leaf .board-head { background: none; color: var(--neem); padding: 3.4cqw 6cqw 0; }
+.tpl-leaf .board-org-en { color: var(--ink-2); opacity: 1; }
+.tpl-leaf .board-names { padding-left: 6cqw; }
+.tpl-leaf .board-qr { padding-right: 6cqw; }
+.tpl-leaf .qr-box { background: #fff; border: .3cqw solid var(--neem); border-radius: 2cqw; padding: 1.4cqw; }
+
+/* 8. Phulkari */
+.tpl-phulkari {
+  --c-pa: #f6c654; --c-en: #fdf3dc; --c-sci: #e8ceaa; --c-meta: #ecd6ba; --c-rule: #f2b134;
+  --c-scan: #f2b134; --c-scan-en: #ecd6ba;
+  background: #701a22; border: 3.6cqw solid #701a22; border-radius: 0;
+  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%23701a22'/%3E%3Cg fill='%23f2b134'%3E%3Cpath d='M5 1 L9 5 L5 9 L1 5Z'/%3E%3Cpath d='M15 1 L19 5 L15 9 L11 5Z'/%3E%3Cpath d='M25 1 L29 5 L25 9 L21 5Z'/%3E%3Cpath d='M5 11 L9 15 L5 19 L1 15Z'/%3E%3Cpath d='M25 11 L29 15 L25 19 L21 15Z'/%3E%3Cpath d='M5 21 L9 25 L5 29 L1 25Z'/%3E%3Cpath d='M15 21 L19 25 L15 29 L11 25Z'/%3E%3Cpath d='M25 21 L29 25 L25 29 L21 25Z'/%3E%3C/g%3E%3C/svg%3E") 10 round;
+  box-shadow: inset 0 0 0 .7cqw #701a22, inset 0 0 0 .95cqw #f2b134;
+  grid-template-rows: 11.5cqw minmax(0, 1fr);
+}
+.tpl-phulkari .board-head { background: none; color: #f2b134; padding: 1.6cqw 3.4cqw 0; }
+.tpl-phulkari .board-org-en { color: #ecd6ba; opacity: 1; }
+.tpl-phulkari .board-names { padding-left: 3.4cqw; }
+.tpl-phulkari .board-qr { padding-right: 3.4cqw; }
+.tpl-phulkari .qr-box { background: #fdf3dc; border-radius: 1cqw; padding: 1.5cqw; }
+
+/* 9. Wooden board */
+.tpl-wood {
+  --c-pa: #fff3d6; --c-en: #f5e6cc; --c-sci: #e3cfae; --c-meta: #e9d6b5; --c-rule: #f3d38b;
+  --c-scan: #f3d38b; --c-scan-en: #e9d6b5;
+  background: repeating-linear-gradient(177deg, #704b2d 0 2.1cqw, #7e5736 2.1cqw 2.45cqw, #704b2d 2.45cqw 4.3cqw, #624025 4.3cqw 4.6cqw);
+  border: 0; border-radius: 1.4cqw;
+  grid-template-rows: 14.5cqw minmax(0, 1fr);
+}
+.tpl-wood::before { content: ""; position: absolute; inset: 2.4cqw; border: .33cqw solid #e9d6b5; border-radius: 1.4cqw; pointer-events: none; }
+.tpl-wood .board-head { background: none; color: #f3d38b; padding: 3.6cqw 6.2cqw 0; }
+.tpl-wood .board-org-en { color: #e9d6b5; opacity: 1; }
+.tpl-wood .board-names { padding-left: 6.2cqw; }
+.tpl-wood .board-qr { padding-right: 6.2cqw; padding-bottom: 4cqw; }
+.tpl-wood .qr-box { background: #fbf3e2; border-radius: 1.4cqw; padding: 1.5cqw; }
+
+/* 10. Slate */
+.tpl-slate {
+  --c-pa: #fff; --c-en: #dfe7e3; --c-sci: #a9bcb5; --c-meta: #b9c9c2; --c-rule: var(--sarson);
+  --c-scan: var(--sarson); --c-scan-en: #c8d4ce;
+  background: #233036; border: 0; border-radius: 1cqw;
+  grid-template-rows: minmax(0, 1fr) 11.5cqw;
+  grid-template-areas: "names qr" "head head";
+}
+.tpl-slate .board-head { background: #182226; border-top: .55cqw solid var(--sarson); color: var(--sarson); padding: 0 4.3cqw; }
+.tpl-slate .board-org-en { color: #c8d4ce; opacity: 1; }
+.tpl-slate .board-names { padding-left: 4.3cqw; }
+.tpl-slate .board-qr { padding-right: 4.3cqw; }
+.tpl-slate .qr-box { background: #fff; border-radius: 1.6cqw; padding: 1.5cqw; }
+
 /* Design picker in Settings */
+.tpl-group + .tpl-group { margin-top: 22px; }
+.tpl-group-title { margin: 14px 0 0; font-size: 1.05rem; color: var(--deodar); display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.tpl-group-title span { font-weight: 500; font-size: .92rem; color: var(--ink-2); }
 .templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 16px; margin-top: 12px; }
 .tpl-option { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 12px; border-radius: var(--radius-m); border: 1.5px solid var(--line); background: var(--card); cursor: pointer; }
 .tpl-option input { position: absolute; opacity: 0; pointer-events: none; }
@@ -593,3 +675,19 @@ body.has-select-bar .toast { bottom: calc(max(12px, env(safe-area-inset-bottom))
 }
 .tpl-bigqr .board-org-pa, .tpl-bigqr .board-org-en { white-space: normal; }
 .qr-box .qr-placeholder { width: 100%; height: 100%; }
+
+/* Used as: form chips, card chips, filters, photo credit */
+.use-chip input:checked + span { color: #fff; }
+.use-chip.use-herbal input:checked + span { background: #287634; border-color: #287634; }
+.use-chip.use-ornamental input:checked + span { background: #a82a68; border-color: #a82a68; }
+.use-chip.use-timber input:checked + span { background: #7c4c22; border-color: #7c4c22; }
+.use-chip input:checked + span i { color: #fff; opacity: .9; }
+.chip-use { color: #fff; }
+.chip-use.use-herbal { background: #287634; }
+.chip-use.use-ornamental { background: #a82a68; }
+.chip-use.use-timber { background: #7c4c22; }
+.filter-use::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.filter-use.use-herbal::before { background: #287634; }
+.filter-use.use-ornamental::before { background: #a82a68; }
+.filter-use.use-timber::before { background: #7c4c22; }
+.photo-credit { margin: 6px 2px 0; font-size: var(--step--1); color: var(--ink-2); line-height: 1.4; }
