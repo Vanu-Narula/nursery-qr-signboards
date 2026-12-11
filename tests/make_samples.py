@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from nursery.pdfs import build_info_pdf, build_signboards_pdf  # noqa: E402
+from nursery.pdfs import TEMPLATES, build_info_pdf, build_signboards_pdf  # noqa: E402
 
 OUT = ROOT / "samples"
 OUT.mkdir(exist_ok=True)
@@ -80,6 +80,9 @@ if __name__ == "__main__":
         t = time.time()
         (OUT / f"sample-signboards-{size}.pdf").write_bytes(build_signboards_pdf(items, SETTINGS, size))
         print("signboards", size, round(time.time() - t, 2), "s")
+    for tpl in TEMPLATES:
+        (OUT / f"sample-design-{tpl}.pdf").write_bytes(build_signboards_pdf(items[:2], SETTINGS, "A5", tpl))
+    print("designs:", ", ".join(TEMPLATES))
     t = time.time()
-    big = build_signboards_pdf([dict(MORE[i % 3], number=i, url=url) for i in range(200)], SETTINGS, "A5")
-    print("200 signboards:", round(time.time() - t, 2), "s,", round(len(big) / 1e6, 2), "MB")
+    big = build_signboards_pdf([dict(MORE[i % 3], number=i, url=url) for i in range(200)], SETTINGS, "A5", "herbarium")
+    print("200 signboards (herbarium):", round(time.time() - t, 2), "s,", round(len(big) / 1e6, 2), "MB")
