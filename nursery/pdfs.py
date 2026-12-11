@@ -78,6 +78,11 @@ class _Doc(FPDF):
             ("NotoSans", "I", "NotoSans-Italic.ttf"),
             ("Gurmukhi", "", "NotoSansGurmukhi-Regular.ttf"),
             ("Gurmukhi", "B", "NotoSansGurmukhi-Bold.ttf"),
+            ("NotoSerif", "", "NotoSerif-Regular.ttf"),
+            ("NotoSerif", "B", "NotoSerif-Bold.ttf"),
+            ("NotoSerif", "I", "NotoSerif-Italic.ttf"),
+            ("SerifGurmukhi", "", "NotoSerifGurmukhi-Regular.ttf"),
+            ("SerifGurmukhi", "B", "NotoSerifGurmukhi-Bold.ttf"),
         ]
         for family, style, file in fonts:
             self.add_font(family, style, str(FONT_DIR / file))
@@ -106,7 +111,15 @@ class _Doc(FPDF):
         self.cell(self.epw, 5, self.footer_text, align="L")
 
 
-def _set_font(pdf: _Doc, lang: str, size: float, style: str = "") -> None:
+def _set_font(pdf: _Doc, lang: str, size: float, style: str = "", face: str = "sans") -> None:
+    if face == "serif":
+        if lang == "pa":
+            pdf.set_fallback_fonts(["NotoSerif"], exact_match=False)
+            pdf.set_font("SerifGurmukhi", style.replace("I", ""), size)
+        else:
+            pdf.set_fallback_fonts(["SerifGurmukhi"], exact_match=False)
+            pdf.set_font("NotoSerif", style, size)
+        return
     (pdf.pa if lang == "pa" else pdf.en)(size, style)
 
 
@@ -123,7 +136,7 @@ def _count_lines(pdf: _Doc, text: str, width: float, h: float) -> int:
 
 
 def _fit(pdf: _Doc, text: str, lang: str, style: str, width: float,
-         max_pt: float, min_pt: float, max_lines: int = 2) -> tuple[float, int]:
+         max_pt: float, min_pt: float, max_lines: int = 2, face: str = "sans") -> tuple[float, int]:
     """Largest font size that fits `text` in `width`.
 
     First tries to keep the text on one line (down to 60% of the maximum
@@ -131,7 +144,7 @@ def _fit(pdf: _Doc, text: str, lang: str, style: str, width: float,
     Returns (size_pt, line_count) and leaves that font selected.
     """
     def lines_at(pt: float) -> int:
-        _set_font(pdf, lang, pt, style)
+        _set_font(pdf, lang, pt, style, face)
         return _count_lines(pdf, text, width, _line_h(lang, pt))
 
     pt = max_pt
@@ -364,28 +377,114 @@ def build_info_pdf(plant: dict, settings: dict, photo: bytes | None) -> bytes:
 # --------------------------------------------------------------------------- #
 # Signboards (what gets printed and fixed beside the plant)
 # --------------------------------------------------------------------------- #
-def _signboard_page(pdf: _Doc, item: dict, settings: dict, W: float, H: float) -> None:
-    k = H / 148.0  # scale relative to A5
-    pdf.add_page()
+SARSON = (232, 185, 15)
+CREAM = (247, 243, 228)
 
-    name_en = _clean(item.get("name_en"))
-    name_pa = _clean(item.get("name_pa"))
-    sci = _clean(item.get("scientific"))
-    family = _clean(item.get("family"))
+# The five signboard designs the admin can choose from (Settings > Signboard design).
+TEMPLATES = {
+    "classic": ("Classic green", "ਕਲਾਸਿਕ ਹਰਾ"),
+    "forest": ("Deep forest", "ਗੂੜ੍ਹਾ ਹਰਾ"),
+    "sarson": ("Sarson yellow", "ਸਰ੍ਹੋਂ ਪੀਲਾ"),
+    "herbarium": ("Herbarium label", "ਹਰਬੇਰੀਅਮ ਲੇਬਲ"),
+    "bigqr": ("Big QR", "ਵੱਡਾ QR"),
+}
+
+
+def _board_data(item: dict, settings: dict) -> dict:
     ptype = _type_label(item.get("type"))
-    url = _clean(item.get("url"))
+    org_en, org_pa = _clean(settings.get("org_en")), _clean(settings.get("org_pa"))
+    nur_en, nur_pa = _clean(settings.get("nursery_en")), _clean(settings.get("nursery_pa"))
+    family = _clean(item.get("family"))
+    return {
+        "name_en": _clean(item.get("name_en")),
+        "name_pa": _clean(item.get("name_pa")),
+        "sci": _clean(item.get("scientific")),
+        "family": family,
+        "ptype": ptype,
+        "meta": " · ".join(p for p in (family, *(ptype or ())) if p),
+        "url": _clean(item.get("url")),
+        "head_pa": " · ".join(p for p in (org_pa, nur_pa) if p),
+        "head_en": " · ".join(p for p in (org_en, nur_en) if p),
+    }
 
-    org_en = _clean(settings.get("org_en"))
-    org_pa = _clean(settings.get("org_pa"))
-    nur_en = _clean(settings.get("nursery_en"))
-    nur_pa = _clean(settings.get("nursery_pa"))
 
-    m = 5 * k            # outer margin (also bleed-safe area)
-    r = 5 * k            # corner radius
-    band = 17 * k        # header band height
-    pad = 7 * k          # inner padding
+def _header(pdf, d, x, y, w, k, c1, c2, face="sans", align="L", s1=11.5, s2=9):
+    """Department / nursery lines. Returns the height used."""
+    used = 0
+    if d["head_pa"]:
+        pdf.set_text_color(*c1)
+        _fit(pdf, d["head_pa"], "pa", "B", w, s1 * k, 6, max_lines=1, face=face)
+        pdf.set_xy(x, y)
+        pdf.cell(w, 7.6 * k, d["head_pa"], align=align)
+        used += 7.6 * k
+    if d["head_en"]:
+        pdf.set_text_color(*c2)
+        _fit(pdf, d["head_en"], "en", "", w, s2 * k, 5, max_lines=1, face=face)
+        pdf.set_xy(x, y + used)
+        pdf.cell(w, 5.8 * k, d["head_en"], align=align)
+        used += 5.8 * k
+    return used
 
-    # Frame and header band
+
+def _scan_caption(pdf, x, y, w, k, c1, c2, face="sans"):
+    pdf.set_text_color(*c1)
+    _fit(pdf, LABELS["scan_pa"], "pa", "B", w, 11 * k, 6, max_lines=1, face=face)
+    pdf.set_xy(x, y)
+    pdf.cell(w, 7.5 * k, LABELS["scan_pa"], align="C")
+    pdf.set_text_color(*c2)
+    _fit(pdf, LABELS["scan_en"], "en", "", w, 9 * k, 5, max_lines=1, face=face)
+    pdf.set_xy(x, y + 7.3 * k)
+    pdf.cell(w, 5.5 * k, LABELS["scan_en"], align="C")
+
+
+def _names(pdf, d, x, top, bottom, col_w, k, *, colors, face="sans", align="L",
+           max_pa=46, max_en=28, max_sci=17, rule=True, meta=True):
+    """Punjabi name, English name, scientific name and family/type, centred vertically."""
+    c_pa, c_en, c_sci, c_meta, c_rule = colors
+    blocks = []  # (lang, style, pt, line_h, text, colour, gap_after)
+    if d["name_pa"]:
+        pt, _ = _fit(pdf, d["name_pa"], "pa", "B", col_w, max_pa * k, 16 * k, face=face)
+        blocks.append(("pa", "B", pt, _line_h("pa", pt, 1.35), d["name_pa"], c_pa, 1.5 * k))
+    if d["name_en"]:
+        pt, _ = _fit(pdf, d["name_en"], "en", "B", col_w, (max_en if d["name_pa"] else max_en * 1.4) * k, 12 * k, face=face)
+        blocks.append(("en", "B", pt, _line_h("en", pt, 1.2), d["name_en"], c_en, 2 * k))
+    if d["sci"]:
+        pt, _ = _fit(pdf, d["sci"], "en", "I", col_w, max_sci * k, 9 * k, face=face)
+        blocks.append(("en", "I", pt, _line_h("en", pt, 1.3), d["sci"], c_sci, 0))
+    show_meta = meta and d["meta"]
+    rule_gap = 6 * k if show_meta else 0
+    if show_meta:
+        pt, _ = _fit(pdf, d["meta"], "en", "", col_w, 12 * k, 7 * k, face=face)
+        blocks.append(("en", "", pt, _line_h("en", pt, 1.35), d["meta"], c_meta, 0))
+    heights = []
+    for lang, style, pt, lh, text, _, gap in blocks:
+        _set_font(pdf, lang, pt, style, face)
+        heights.append(_count_lines(pdf, text, col_w, lh) * lh + gap)
+    y = top + max(0, (bottom - top - sum(heights) - rule_gap) / 2)
+    for i, (lang, style, pt, lh, text, colour, gap) in enumerate(blocks):
+        if show_meta and i == len(blocks) - 1:
+            if rule:
+                pdf.set_draw_color(*c_rule)
+                pdf.set_line_width(1.2 * k)
+                yy = y + rule_gap / 2
+                x0 = x + (col_w - 26 * k) / 2 if align == "C" else x
+                pdf.line(x0, yy, x0 + 26 * k, yy)
+            y += rule_gap
+        _set_font(pdf, lang, pt, style, face)
+        pdf.set_text_color(*colour)
+        pdf.set_xy(x, y)
+        pdf.multi_cell(col_w, lh, text, new_x="LMARGIN", new_y="NEXT", align=align)
+        y += heights[i]
+
+
+def _tile(pdf, x, y, size, radius, fill=WHITE):
+    pdf.set_fill_color(*fill)
+    pdf.rect(x, y, size, size, style="F", round_corners=True, corner_radius=radius)
+
+
+# --- 1. Classic green: green header band, rounded green frame --------------
+def _tpl_classic(pdf, d, W, H, k):
+    m, r, band, pad = 5 * k, 5 * k, 17 * k, 7 * k
     pdf.set_fill_color(*WHITE)
     pdf.rect(0, 0, W, H, style="F")
     pdf.set_fill_color(*GREEN)
@@ -395,85 +494,175 @@ def _signboard_page(pdf: _Doc, item: dict, settings: dict, W: float, H: float) -
     pdf.set_draw_color(*GREEN)
     pdf.set_line_width(1.4 * k)
     pdf.rect(m, m, W - 2 * m, H - 2 * m, style="D", round_corners=True, corner_radius=r)
+    hw = W - 2 * m - 2 * pad
+    hh = (7.6 if d["head_pa"] else 0) + (5.8 if d["head_en"] else 0)
+    _header(pdf, d, m + pad - 2 * k, m + (band - hh * k) / 2, hw, k, WHITE, (220, 232, 214))
 
-    # Header text
-    head_w = W - 2 * m - 2 * pad
-    line1 = " · ".join(p for p in (org_pa, nur_pa) if p)
-    line2 = " · ".join(p for p in (org_en, nur_en) if p)
-    pdf.set_text_color(*WHITE)
-    if line1 and line2:
-        pdf.set_xy(m + pad - 2 * k, m + 1.6 * k)
-        _fit(pdf, line1, "pa", "B", head_w, 11.5 * k, 6, max_lines=1)
-        pdf.cell(head_w, 8 * k, line1)
-        pdf.set_xy(m + pad - 2 * k, m + 9.2 * k)
-        _fit(pdf, line2, "en", "", head_w, 9 * k, 5, max_lines=1)
-        pdf.cell(head_w, 6 * k, line2)
-    elif line1 or line2:
-        only = line1 or line2
-        lang = "pa" if line1 else "en"
-        pdf.set_xy(m + pad - 2 * k, m)
-        _fit(pdf, only, lang, "B", head_w, 12 * k, 6, max_lines=1)
-        pdf.cell(head_w, band, only)
-
-    # QR block on the right
-    top = m + band + pad
-    bottom = H - m - pad
-    cap_h = 15 * k
-    qr = min(bottom - top - cap_h, 0.43 * W)
-    qx = W - m - pad - qr
-    qy = top + (bottom - top - cap_h - qr) / 2
-    if url:
-        draw_qr(pdf, url, qx, qy, qr)
-    pdf.set_text_color(*GREEN)
-    pdf.set_xy(qx - 4 * k, qy + qr + 0.5 * k)
-    _fit(pdf, LABELS["scan_pa"], "pa", "B", qr + 8 * k, 11 * k, 6, max_lines=1)
-    pdf.cell(qr + 8 * k, 7.5 * k, LABELS["scan_pa"], align="C")
-    pdf.set_xy(qx - 4 * k, qy + qr + 7.8 * k)
-    pdf.set_text_color(*MUTED)
-    _fit(pdf, LABELS["scan_en"], "en", "", qr + 8 * k, 9 * k, 5, max_lines=1)
-    pdf.cell(qr + 8 * k, 5.5 * k, LABELS["scan_en"], align="C")
-
-    # Names on the left, vertically centred
+    top, bottom = m + band + pad, H - m - pad
+    cap = 15 * k
+    qr = min(bottom - top - cap, 0.43 * W)
+    qx, qy = W - m - pad - qr, top + (bottom - top - cap - qr) / 2
+    if d["url"]:
+        draw_qr(pdf, d["url"], qx, qy, qr)
+    _scan_caption(pdf, qx - 4 * k, qy + qr + 0.5 * k, qr + 8 * k, k, GREEN, MUTED)
     lx = m + pad
-    col_w = qx - lx - 6 * k
-    blocks = []  # (lang, style, pt, line_h, text, colour, gap_after)
-    if name_pa:
-        pt, _ = _fit(pdf, name_pa, "pa", "B", col_w, 46 * k, 16 * k)
-        blocks.append(("pa", "B", pt, _line_h("pa", pt, 1.35), name_pa, GREEN, 1.5 * k))
-    if name_en:
-        pt, _ = _fit(pdf, name_en, "en", "B", col_w, (28 if name_pa else 40) * k, 12 * k)
-        blocks.append(("en", "B", pt, _line_h("en", pt, 1.2), name_en, INK, 2 * k))
-    if sci:
-        pt, _ = _fit(pdf, sci, "en", "I", col_w, 17 * k, 9 * k)
-        blocks.append(("en", "I", pt, _line_h("en", pt, 1.3), sci, MUTED, 0))
-    meta = " · ".join(p for p in (family, *(ptype or ())) if p)
-    rule_gap = 6 * k if meta else 0
-    if meta:
-        pt, _ = _fit(pdf, meta, "en", "", col_w, 12 * k, 7 * k)
-        blocks.append(("en", "", pt, _line_h("en", pt, 1.35), meta, MUTED, 0))
+    _names(pdf, d, lx, top, bottom, qx - lx - 6 * k, k, colors=(GREEN, INK, MUTED, MUTED, LEAF))
 
-    heights = []
-    for lang, style, pt, lh, text, _, gap in blocks:
-        _set_font(pdf, lang, pt, style)
-        heights.append(_count_lines(pdf, text, col_w, lh) * lh + gap)
-    total = sum(heights) + rule_gap
-    y = top + max(0, (bottom - top - total) / 2)
-    for i, (lang, style, pt, lh, text, colour, gap) in enumerate(blocks):
-        is_meta = meta and i == len(blocks) - 1
-        if is_meta:
-            pdf.set_draw_color(*LEAF)
-            pdf.set_line_width(1.2 * k)
-            yy = y + rule_gap / 2
-            pdf.line(lx, yy, lx + 26 * k, yy)
-            y += rule_gap
-        _set_font(pdf, lang, pt, style)
-        pdf.set_text_color(*colour)
+
+# --- 2. Deep forest: dark green board, white text, QR on a white tile --------
+def _tpl_forest(pdf, d, W, H, k):
+    m, pad = 5 * k, 8 * k
+    pdf.set_fill_color(*GREEN)
+    pdf.rect(0, 0, W, H, style="F")
+    pdf.set_draw_color(*SARSON)
+    pdf.set_line_width(0.7 * k)
+    pdf.rect(m, m, W - 2 * m, H - 2 * m, style="D", round_corners=True, corner_radius=4 * k)
+    used = _header(pdf, d, m + pad, m + 5 * k, W - 2 * m - 2 * pad, k, SARSON, (214, 228, 206))
+    ry = m + 5 * k + used + 3 * k
+    pdf.set_draw_color(*SARSON)
+    pdf.set_line_width(0.5 * k)
+    pdf.line(m + pad, ry, W - m - pad, ry)
+
+    top, bottom = ry + 6 * k, H - m - pad
+    cap, tp = 14 * k, 3 * k
+    tile = min(bottom - top - cap, 0.43 * W)
+    tx, ty = W - m - pad - tile, top + (bottom - top - cap - tile) / 2
+    _tile(pdf, tx, ty, tile, 3 * k)
+    if d["url"]:
+        draw_qr(pdf, d["url"], tx + tp, ty + tp, tile - 2 * tp)
+    _scan_caption(pdf, tx - 4 * k, ty + tile + 1 * k, tile + 8 * k, k, SARSON, (214, 228, 206))
+    lx = m + pad
+    _names(pdf, d, lx, top, bottom, tx - lx - 7 * k, k,
+           colors=(WHITE, (234, 242, 227), (190, 212, 184), (205, 222, 198), SARSON))
+
+
+# --- 3. Sarson yellow: mustard top band, green foot strip, square edges ----
+def _tpl_sarson(pdf, d, W, H, k):
+    band, foot, pad = 20 * k, 6 * k, 9 * k
+    pdf.set_fill_color(*WHITE)
+    pdf.rect(0, 0, W, H, style="F")
+    pdf.set_fill_color(*SARSON)
+    pdf.rect(0, 0, W, band, style="F")
+    pdf.set_fill_color(*GREEN)
+    pdf.rect(0, H - foot, W, foot, style="F")
+    hh = (7.6 if d["head_pa"] else 0) + (5.8 if d["head_en"] else 0)
+    _header(pdf, d, pad, (band - hh * k) / 2, W - 2 * pad, k, GREEN, (60, 72, 50), s1=12.5, s2=9.5)
+
+    top, bottom = band + 6 * k, H - foot - 6 * k
+    cap = 15 * k
+    qr = min(bottom - top - cap, 0.42 * W)
+    qx, qy = W - pad - qr, top + (bottom - top - cap - qr) / 2
+    pdf.set_draw_color(*GREEN)
+    pdf.set_line_width(0.8 * k)
+    pdf.rect(qx - 1.5 * k, qy - 1.5 * k, qr + 3 * k, qr + 3 * k, style="D")
+    if d["url"]:
+        draw_qr(pdf, d["url"], qx, qy, qr)
+    _scan_caption(pdf, qx - 4 * k, qy + qr + 2 * k, qr + 8 * k, k, GREEN, MUTED)
+    _names(pdf, d, pad, top, bottom, qx - pad - 9 * k, k, colors=(GREEN, INK, MUTED, MUTED, SARSON))
+
+
+# --- 4. Herbarium label: cream paper, double rule, serif type, label rows ---
+def _tpl_herbarium(pdf, d, W, H, k):
+    m = 6 * k
+    pdf.set_fill_color(*CREAM)
+    pdf.rect(0, 0, W, H, style="F")
+    pdf.set_draw_color(*GREEN)
+    pdf.set_line_width(1.0 * k)
+    pdf.rect(m, m, W - 2 * m, H - 2 * m, style="D")
+    pdf.set_line_width(0.35 * k)
+    pdf.rect(m + 2.2 * k, m + 2.2 * k, W - 2 * m - 4.4 * k, H - 2 * m - 4.4 * k, style="D")
+    inner = m + 2.2 * k
+    pad = 8 * k
+    used = _header(pdf, d, inner + pad, inner + 4 * k, W - 2 * inner - 2 * pad, k, GREEN, MUTED,
+                   face="serif", align="C", s1=11, s2=8.5)
+    ry = inner + 4 * k + used + 2.5 * k
+    pdf.set_draw_color(*GREEN)
+    pdf.set_line_width(0.35 * k)
+    pdf.line(W / 2 - 30 * k, ry, W / 2 + 30 * k, ry)
+
+    top, bottom = ry + 5 * k, H - inner - pad + 2 * k
+    cap = 14 * k
+    qr = min(bottom - top - cap, 0.4 * W)
+    qx, qy = W - inner - pad - qr, top + (bottom - top - cap - qr) / 2
+    pdf.set_fill_color(*WHITE)
+    pdf.rect(qx - 2 * k, qy - 2 * k, qr + 4 * k, qr + 4 * k, style="FD")
+    if d["url"]:
+        draw_qr(pdf, d["url"], qx, qy, qr)
+    _scan_caption(pdf, qx - 4 * k, qy + qr + 3 * k, qr + 8 * k, k, GREEN, MUTED, face="serif")
+
+    lx = inner + pad
+    col_w = qx - lx - 9 * k
+    rows = []
+    if d["family"]:
+        rows.append((f"{LABELS['family'][0]} / {LABELS['family'][1]}", d["family"]))
+    if d["ptype"]:
+        rows.append((f"{LABELS['type'][0]} / {LABELS['type'][1]}", f"{d['ptype'][0]} · {d['ptype'][1]}"))
+    rows_h = len(rows) * 7.5 * k + (3 * k if rows else 0)
+    _names(pdf, d, lx, top, bottom - rows_h, col_w, k, face="serif",
+           colors=(GREEN, INK, MUTED, MUTED, LEAF), max_pa=40, max_en=24, meta=False)
+    y = bottom - rows_h + 3 * k
+    for label, value in rows:
+        pdf.set_draw_color(*GREEN)
+        pdf.set_line_width(0.25 * k)
+        pdf.set_dash_pattern(dash=0.6 * k, gap=0.9 * k)
+        pdf.line(lx, y + 6.4 * k, lx + col_w, y + 6.4 * k)
+        pdf.set_dash_pattern()
+        _set_font(pdf, "en", 8 * k, "", "serif")
+        pdf.set_text_color(*MUTED)
         pdf.set_xy(lx, y)
-        pdf.multi_cell(col_w, lh, text, new_x="LMARGIN", new_y="NEXT", align="L")
-        y += heights[i]
+        lw = min(col_w * 0.48, pdf.get_string_width(label) + 4 * k)
+        pdf.cell(lw, 7 * k, label)
+        _set_font(pdf, "en", 10 * k, "", "serif")
+        pdf.set_text_color(*INK)
+        pdf.set_xy(lx + lw, y)
+        pdf.cell(col_w - lw, 7 * k, value)
+        y += 7.5 * k
 
 
-def build_signboards_pdf(items: list[dict], settings: dict, size: str = "A5") -> bytes:
+# --- 5. Big QR: green panel with a large QR on the left, names on the right -
+def _tpl_bigqr(pdf, d, W, H, k):
+    m, r, pad = 5 * k, 5 * k, 7 * k
+    pdf.set_fill_color(*WHITE)
+    pdf.rect(0, 0, W, H, style="F")
+    cap, tp = 14 * k, 3 * k
+    tile = min(H - 2 * m - 2 * pad - cap, 0.5 * W)
+    panel_w = tile + 2 * pad
+    pdf.set_fill_color(*GREEN)
+    pdf.rect(m, m, panel_w + r, H - 2 * m, style="F", round_corners=True, corner_radius=r)
+    pdf.set_fill_color(*WHITE)
+    pdf.rect(m + panel_w, m, r + 0.2, H - 2 * m, style="F")
+    pdf.set_draw_color(*GREEN)
+    pdf.set_line_width(1.4 * k)
+    pdf.rect(m, m, W - 2 * m, H - 2 * m, style="D", round_corners=True, corner_radius=r)
+    tx = m + pad
+    ty = m + (H - 2 * m - tile - cap) / 2
+    _tile(pdf, tx, ty, tile, 3 * k)
+    if d["url"]:
+        draw_qr(pdf, d["url"], tx + tp, ty + tp, tile - 2 * tp)
+    _scan_caption(pdf, tx - 3 * k, ty + tile + 1.5 * k, tile + 6 * k, k, SARSON, (214, 228, 206))
+
+    lx = m + panel_w + pad + 1 * k
+    col_w = W - m - pad - lx
+    used = _header(pdf, d, lx, m + pad - 2 * k, col_w, k, GREEN, MUTED, s1=10, s2=8)
+    _names(pdf, d, lx, m + pad + used + 2 * k, H - m - pad, col_w, k,
+           colors=(GREEN, INK, MUTED, MUTED, LEAF), max_pa=40, max_en=24)
+
+
+_TEMPLATE_FUNCS = {
+    "classic": _tpl_classic,
+    "forest": _tpl_forest,
+    "sarson": _tpl_sarson,
+    "herbarium": _tpl_herbarium,
+    "bigqr": _tpl_bigqr,
+}
+
+
+def _signboard_page(pdf: _Doc, item: dict, settings: dict, W: float, H: float, template: str) -> None:
+    pdf.add_page()
+    _TEMPLATE_FUNCS.get(template, _tpl_classic)(pdf, _board_data(item, settings), W, H, H / 148.0)
+
+
+def build_signboards_pdf(items: list[dict], settings: dict, size: str = "A5", template: str = "classic") -> bytes:
     W, H = SIGN_SIZES.get(size, SIGN_SIZES["A5"])
     pdf = _Doc(orientation="P", unit="mm", format=(W, H))
     pdf.set_auto_page_break(False)
@@ -481,5 +670,5 @@ def build_signboards_pdf(items: list[dict], settings: dict, size: str = "A5") ->
     pdf.set_title("Nursery signboards" if len(items) > 1 else
                   (_clean(items[0].get("name_en")) or "Signboard"))
     for item in items:
-        _signboard_page(pdf, item, settings, W, H)
+        _signboard_page(pdf, item, settings, W, H, template)
     return bytes(pdf.output())
