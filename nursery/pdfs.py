@@ -13,6 +13,7 @@ character it lacks (for example the danda "।" or Latin letters).
 from __future__ import annotations
 
 import io
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from fpdf import FPDF
 from PIL import Image, ImageOps
 
 FONT_DIR = Path(__file__).parent / "fonts"
+logging.getLogger("fontTools").setLevel(logging.WARNING)
 
 # Colours (RGB)
 GREEN = (28, 77, 46)
