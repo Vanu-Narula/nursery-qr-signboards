@@ -1,0 +1,4 @@
+samples/
+tests/
+.venv/
+__pycache__/
