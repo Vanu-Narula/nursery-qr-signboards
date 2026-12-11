@@ -1,0 +1,163 @@
+# Nursery QR Signboards
+
+A small web app for a forest nursery. For each plant species you:
+
+1. take a photo on your phone and type the Punjabi and English names and a description;
+2. the app makes a **plant information PDF** (Punjabi + English, with the photo),
+   saves it in **your Google Drive** and makes it viewable by anyone with the link;
+3. the app makes a **printable signboard** (A4, A5 or A6) with the plant's names and a
+   **QR code** that opens that PDF.
+
+Visitors scan the QR code with any phone camera and the PDF opens. No app or login is needed.
+
+When you edit a plant later, the PDF is replaced **in the same Drive file**, so the
+link and the printed QR code keep working.
+
+---
+
+## How it is built
+
+| Part | What it does | Where it runs |
+|---|---|---|
+| `public/` | The admin web page: Google sign-in, camera, form, plant list | Vercel CDN (static) |
+| `app.py` + `nursery/pdfs.py` | Turns plant details into PDFs (FastAPI + fpdf2 + HarfBuzz for Gurmukhi) | Vercel Function (Python) |
+| Google Drive | Stores PDFs, signboards, photos and the plant list | Your Google account |
+
+The browser talks to Google Drive directly using your sign-in, with the
+`drive.file` permission, which means **the app can only see files it created**, not the
+rest of your Drive. The server stores nothing.
+
+Files in Drive:
+
+```
+Nursery QR Signboards/
+  nursery-catalog.json            the plant list and settings (don't edit by hand)
+  Plant PDFs (public via QR)/     017 - Neem - ਨਿੰਮ.pdf   ← the QR codes open these
+  Signboards (for printing)/      017 - Neem - ਨਿੰਮ - signboard.pdf
+  Photos/                         017 - Neem - ਨਿੰਮ.jpg
+```
+
+---
+
+## One-time setup (about 20 minutes)
+
+### 1. Put the code on GitHub and deploy it on Vercel
+
+1. Create a GitHub repository (private is fine) and push this folder to it.
+2. On [vercel.com/new](https://vercel.com/new), import the repository. Vercel detects
+   FastAPI by itself; keep the default settings and click **Deploy**.
+3. Note your site address, for example `https://nursery-qr-signboards.vercel.app`.
+   Until step 3 below is done, the site shows "Almost ready".
+
+### 2. Create the Google sign-in (OAuth client)
+
+In [Google Cloud Console](https://console.cloud.google.com/), signed in with the Google
+account whose Drive should hold the files:
+
+1. **Create a project**, for example "Nursery QR".
+2. **APIs & Services → Library →** search **Google Drive API → Enable**.
+3. **Google Auth Platform** (also shown as "OAuth consent screen") → **Get started**:
+   - App name: `Nursery QR Signboards`; support email: your email.
+   - Audience: **External**.
+   - Contact email: your email → **Create**.
+4. **Data Access → Add or remove scopes**: tick
+   `.../auth/drive.file` and `.../auth/userinfo.email` → **Update → Save**.
+5. **Audience → Test users → Add users**: add your Gmail address and the address of every
+   staff member who will use the app.
+6. **Clients → Create client**:
+   - Application type: **Web application**.
+   - Authorized JavaScript origins: your Vercel address from step 1
+     (e.g. `https://nursery-qr-signboards.vercel.app`). Add `http://localhost:8000` too if
+     you want to test on your computer.
+   - No redirect URI is needed → **Create**, and copy the **Client ID**
+     (it ends in `.apps.googleusercontent.com`).
+
+> While the app is in "Testing" mode only the test users can sign in, which is what you
+> want. Google asks test users to approve access again about once a week; that is normal.
+> The screen will say "Google hasn't verified this app". Tap **Continue**, because
+> it is your own app.
+
+### 3. Tell Vercel the Client ID
+
+Vercel → your project → **Settings → Environment Variables**:
+
+| Name | Value |
+|---|---|
+| `GOOGLE_CLIENT_ID` | the Client ID from step 2 |
+| `ALLOWED_EMAILS` | *(optional)* comma-separated Google accounts allowed to use the app |
+
+Then **Deployments → ⋯ → Redeploy**. Open the site, tap **Sign in with Google**, and
+allow access to Google Drive.
+
+---
+
+## Daily use
+
+1. Open the site on your phone. **Add to Home screen** makes it open like an app.
+2. **+ Add plant → Take photo**, fill in the names (Punjabi keyboard: Gboard → Languages →
+   Punjabi) and the description. Start a line with `-` to make a bullet point.
+3. **Save & make PDF**. After a few seconds you can open the PDF and download the signboard.
+4. **Print signboards** on the list page gives one PDF with every board (or only those
+   matching your search), one board per page at actual size, ready for the print shop.
+5. **Settings** sets the department and nursery names printed on every page and the board size.
+   After changing them, **Rebuild all** updates every existing PDF and board. Links stay the same.
+6. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
+
+### Printing tips for outdoor boards
+
+- A5 boards with an ~88 mm QR code scan comfortably from about 1 m away.
+- Print on sunboard or ACP with UV lamination. A matte finish avoids glare that can stop scanning.
+- Scan a printed sample with two or three different phones before printing all 200.
+
+### Things to know
+
+- **Don't delete or move files out of the Drive folder by hand.** If a plant PDF is
+  deleted, its printed QR code stops working. (If it is only in Drive trash, saving the
+  plant again restores it.)
+- Deleting a plant in the app moves its files to Drive trash (recoverable for 30 days).
+- If you sign in with an **office Google Workspace account**, its administrator may block
+  "anyone with the link" sharing. The app tells you if that happens; a regular Gmail
+  account avoids it.
+- Vercel's free (Hobby) plan is enough for this. Photos are resized on the phone, so each save
+  sends well under Vercel's 4.5 MB request limit.
+
+---
+
+## Changing the wording on the PDFs
+
+Labels such as "ਹੋਰ ਜਾਣਕਾਰੀ ਲਈ ਸਕੈਨ ਕਰੋ / Scan for more information" and the plant
+types are in `nursery/pdfs.py` (`LABELS` and `PLANT_TYPES`). Edit them, push to GitHub,
+and Vercel redeploys automatically. Then use **Settings → Rebuild all**.
+
+Colours are at the top of the same file. The signboard layout is in `_signboard_page`.
+
+---
+
+## Run it on your computer (optional)
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # Windows  (macOS/Linux: source .venv/bin/activate)
+pip install -r requirements.txt uvicorn
+
+# make sample PDFs without Google (written to samples/)
+python tests/make_samples.py
+
+# run the full app (add http://localhost:8000 to the OAuth client's JavaScript origins)
+set GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com      # PowerShell: $env:GOOGLE_CLIENT_ID="..."
+uvicorn dev_server:app --port 8000
+```
+
+## API (used by the web page)
+
+All `POST` requests need `Authorization: Bearer <Google access token>` from the app's sign-in.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/config` | | `{ googleClientId }` |
+| POST | `/api/plant-pdf` | `{ plant, settings, photo }` (photo = JPEG data URL) | A4 PDF |
+| POST | `/api/signboards` | `{ plants: [{...plant, url}], settings, size: "A4"\|"A5"\|"A6" }` | PDF, one board per page |
+
+## Credits
+
+Fonts: Noto Sans and Noto Sans Gurmukhi, SIL Open Font License (`nursery/fonts/OFL.txt`).
