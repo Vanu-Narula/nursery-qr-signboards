@@ -1090,7 +1090,8 @@ async function keepAllThumbs() {
   try {
     const cache = await caches.open(THUMB_CACHE);
     for (const p of uploadedOnly(plantsSorted())) {
-      if (!p.thumbId || !online() || !tokenFresh() || document.visibilityState === 'hidden') continue;
+      if (!online() || !tokenFresh() || document.visibilityState === 'hidden') break; // picked up again on return
+      if (!p.thumbId) continue;
       if (await cache.match(thumbKey(p.thumbId))) continue;
       try {
         await keepThumb(p.thumbId, await driveBlob(p.thumbId));
@@ -1786,6 +1787,7 @@ async function reconnect() {
     S.catalog = await fetchCatalog();
     S.offline = false;
     saveOfflineCopy();
+    setTimeout(keepAllThumbs, 3000);
   } catch (e) {
     if (isNetworkError(e)) S.offline = true;
     toast(e.message, 7000);
@@ -2930,7 +2932,10 @@ async function init() {
   window.addEventListener('offline', onConnectionChange);
   setInterval(probeConnection, 45000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && navigator.onLine !== false && S.pending.size && tokenFresh()) syncOutbox();
+    if (document.visibilityState !== 'visible' || navigator.onLine === false || !tokenFresh()) return;
+    if (S.pending.size) syncOutbox();
+    // Finish saving small photos if switching away interrupted it.
+    setTimeout(keepAllThumbs, 3000);
   });
   renderHeroBoard();
   const saved = loadSession();
