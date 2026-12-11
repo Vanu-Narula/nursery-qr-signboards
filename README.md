@@ -5,8 +5,8 @@ A small web app for **Punjab Forest Department** nurseries. For each plant speci
 1. take a photo on your phone and type the Punjabi and English names and a description;
 2. the app makes a **plant information PDF** (Punjabi + English, with the photo),
    saves it in **your Google Drive** and makes it viewable by anyone with the link;
-3. the app makes a **printable signboard** (A4, A5 or A6) with the plant's names and a
-   **QR code** that opens that PDF.
+3. the app makes a **printable signboard** (A4, A5 or A6, in one of five designs) with the
+   plant's names and a **QR code** that opens that PDF.
 
 Visitors scan the QR code with any phone camera and the PDF opens. No app or login is needed.
 
@@ -98,6 +98,13 @@ allow access to Google Drive.
    (Punjabi keyboard: Gboard → Languages → Punjabi) and the descriptions. The signboard
    preview updates as you type. Start a line with `-` to make a bullet point in the PDF.
    To try the app quickly, tap **Try it with an example plant: Areca palm**.
+   **Writing the descriptions with AI (free):** type the plant's name, then tap **Ask ChatGPT**
+   or **Ask Claude**. Your own ChatGPT or Claude opens in a new tab with a question about the
+   plant already typed in (it is also copied, in case the box is empty). When the answer is
+   ready, copy it, come back, paste it in the box and tap **Fill the descriptions**: the
+   Punjabi and English parts go into their boxes. Read them before saving; AI can get facts
+   wrong. Free ChatGPT and Claude accounts work, and no AI account or key is connected to the
+   app, so nothing is paid for.
 3. **Save and make PDF**. After a few seconds the plant's card opens with its QR code:
    scan it with another phone to see exactly what visitors will see. From the card you can
    open the PDF, download the signboard, share the link or edit the plant.
@@ -111,8 +118,12 @@ allow access to Google Drive.
 6. **Print signboards** gives one PDF with every board (or only those matching your search or
    filter, or the ones you selected), one board per page at actual size, for the print shop.
 7. **Settings** (tap the round initial at the top right) sets the department and nursery names
-   printed on every page and the board size. After changing them, **Rebuild all files** updates
-   every existing PDF and board. Links stay the same. **Clean up leftover files** moves files
+   printed on every page, the **signboard design** and the board size. The five designs are
+   Classic green, Deep forest, Sarson yellow, Herbarium label and Big QR; each is shown with
+   a real plant. After choosing a new design or size, the register shows **Update them**, which
+   remakes only the signboards (quick, no photos involved). After changing the names,
+   **Rebuild all files** updates every PDF and board. Links and QR codes stay the same either
+   way, so boards already printed keep working. **Clean up leftover files** moves files
    from interrupted saves (not used by any plant) to Drive trash.
 8. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
 9. The phone's back button closes the plant card or the form, like in any app.
@@ -143,7 +154,9 @@ Labels such as "ਹੋਰ ਜਾਣਕਾਰੀ ਲਈ ਸਕੈਨ ਕਰੋ / 
 types are in `nursery/pdfs.py` (`LABELS` and `PLANT_TYPES`). Edit them, push to GitHub,
 and Vercel redeploys automatically. Then use **Settings → Rebuild all**.
 
-Colours are at the top of the same file. The signboard layout is in `_signboard_page`.
+Colours are at the top of the same file. Each signboard design is a `_tpl_<name>` function
+in the same file (`TEMPLATES` lists them); the app's preview of each design is the matching
+`.tpl-<name>` block in `public/style.css`. `samples/sample-design-*.pdf` shows every design.
 
 ---
 
@@ -168,10 +181,10 @@ All `POST` requests need `Authorization: Bearer <Google access token>` from the 
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/config` | | `{ googleClientId }` |
+| GET | `/api/config` | | `{ googleClientId, signSizes, templates }` |
 | POST | `/api/plant-pdf` | `{ plant, settings, photo }` (photo = JPEG data URL) | A4 PDF |
-| POST | `/api/signboards` | `{ plants: [{...plant, url}], settings, size: "A4"\|"A5"\|"A6" }` | PDF, one board per page |
+| POST | `/api/signboards` | `{ plants: [{...plant, url}], settings, size: "A4"\|"A5"\|"A6", template: "classic"\|"forest"\|"sarson"\|"herbarium"\|"bigqr" }` | PDF, one board per page |
 
 ## Credits
 
-Fonts: Noto Sans and Noto Sans Gurmukhi, SIL Open Font License (`nursery/fonts/OFL.txt`).
+Fonts: Noto Sans, Noto Sans Gurmukhi, Noto Serif and Noto Serif Gurmukhi, SIL Open Font License (`nursery/fonts/OFL.txt`).

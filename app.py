@@ -37,7 +37,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
-from nursery.pdfs import SIGN_SIZES, build_info_pdf, build_signboards_pdf
+from nursery.pdfs import SIGN_SIZES, TEMPLATES, build_info_pdf, build_signboards_pdf
 
 app = FastAPI(title="Nursery QR Signboards", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -108,6 +108,7 @@ class SignboardRequest(BaseModel):
     plants: list[SignItem] = Field(..., min_length=1, max_length=500)
     settings: Settings = Settings()
     size: Literal["A4", "A5", "A6"] = "A5"
+    template: Literal["classic", "forest", "sarson", "herbarium", "bigqr"] = "classic"
 
 
 # --------------------------------------------------------------------------- #
@@ -183,6 +184,7 @@ def config() -> dict:
     return {
         "googleClientId": os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
         "signSizes": list(SIGN_SIZES),
+        "templates": {k: {"en": v[0], "pa": v[1]} for k, v in TEMPLATES.items()},
     }
 
 
@@ -204,7 +206,7 @@ def plant_pdf(req: PlantPdfRequest, _user: str = Depends(require_admin)) -> Resp
 @app.post("/api/signboards")
 def signboards(req: SignboardRequest, _user: str = Depends(require_admin)) -> Response:
     items = [p.model_dump() for p in req.plants]
-    return _pdf(build_signboards_pdf(items, req.settings.model_dump(), req.size))
+    return _pdf(build_signboards_pdf(items, req.settings.model_dump(), req.size, req.template))
 
 
 @app.post("/api/client-log", status_code=204)
