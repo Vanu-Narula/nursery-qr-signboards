@@ -1,4 +1,4 @@
-"""PDF builders for the Nursery QR project.
+"""PDF builders for the Nursery QR project (Punjab Forest Department).
 
 Two documents are produced:
 
@@ -83,7 +83,7 @@ class _Doc(FPDF):
         for family, style, file in fonts:
             self.add_font(family, style, str(FONT_DIR / file))
         self.set_text_shaping(True)
-        self.set_creator("Nursery QR")
+        self.set_creator("Nursery QR Signboards, Punjab Forest Department")
 
     # Font helpers -------------------------------------------------------- #
     def en(self, size: float, style: str = "") -> None:
@@ -271,6 +271,8 @@ def build_info_pdf(plant: dict, settings: dict, photo: bytes | None) -> bytes:
     title = " - ".join(p for p in (name_en, name_pa) if p) or "Plant"
     pdf.set_title(title)
     pdf.set_subject(sci or title)
+    if org_en:
+        pdf.set_author(org_en)
     pdf.set_margins(16, 16, 16)
     pdf.set_auto_page_break(True, margin=18)
     today = datetime.now(IST).strftime("%d %b %Y")
