@@ -23,6 +23,10 @@ link and the printed QR code keep working.
 | `app.py` + `nursery/pdfs.py` | Turns plant details into PDFs (FastAPI + fpdf2 + HarfBuzz for Gurmukhi) | Vercel Function (Python) |
 | Google Drive | Stores PDFs, signboards, photos and the plant list | Your Google account |
 
+For working without signal, `public/sw.js` (a service worker) keeps the page's own files on the
+phone. The app keeps a copy of the plant list (localStorage), small photos (Cache Storage) and
+plants saved without signal (IndexedDB, the "outbox"), and uploads the outbox when signal returns.
+
 The browser talks to Google Drive directly using your sign-in, with the
 `drive.file` permission, which means **the app can only see files it created**, not the
 rest of your Drive. The server stores nothing.
@@ -144,6 +148,19 @@ allow access to Google Drive.
     a longer break, one tap on **Sign in with Google** brings you back. Whatever you were typing
     in the plant form, including the photo, is kept until you save or discard it, even if the page
     reloads. **Sign out** removes all of this from the phone.
+11. **Working without signal (in the nursery):** open the app once with internet on the phone you
+    take to the nursery. After that it opens without signal and shows the plant list with photos.
+    - **Add or edit plants as usual.** The button reads **Save on this phone**. The plant appears
+      in the list marked **Waiting to upload**, and stays there even if the phone restarts.
+    - **When the phone has signal again**, the app uploads them by itself: photo, PDF, QR link,
+      signboard. If the Google sign-in has run out meanwhile, tap **Upload now** on the bar above
+      the list. If the signal drops in the middle of a save, the plant is kept on the phone; tap
+      **Try again** when the signal is back. Nothing gets saved twice.
+    - **Needs signal:** printing signboards, downloading a signboard, deleting a plant that is
+      already uploaded, settings, spreadsheet import and cleaning up Drive. The app says so if you
+      try. A plant that is still waiting can be deleted without signal.
+    - Keep the app open (or reopen it) after reaching signal, so it can upload. Waiting plants are
+      not lost if you sign out; they upload the next time the same account signs in.
 
 ### Printing tips for outdoor boards
 
