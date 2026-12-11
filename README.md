@@ -32,9 +32,9 @@ Files in Drive:
 ```
 Nursery QR Signboards/
   nursery-catalog.json            the plant list and settings (don't edit by hand)
-  Plant PDFs (public via QR)/     017 - Neem - ਨਿੰਮ.pdf   ← the QR codes open these
-  Signboards (for printing)/      017 - Neem - ਨਿੰਮ - signboard.pdf
-  Photos/                         017 - Neem - ਨਿੰਮ.jpg
+  Plant PDFs (public via QR)/     Neem - ਨਿੰਮ.pdf   ← the QR codes open these
+  Signboards (for printing)/      Neem - ਨਿੰਮ - signboard.pdf
+  Photos/                         Neem - ਨਿੰਮ.jpg
 ```
 
 ---
@@ -101,15 +101,21 @@ allow access to Google Drive.
 3. **Save and make PDF**. After a few seconds the plant's card opens with its QR code:
    scan it with another phone to see exactly what visitors will see. From the card you can
    open the PDF, download the signboard, share the link or edit the plant.
-4. The **plant register** shows every plant as a tag with its number and photo. Search by
-   name or number, filter by type, and sort by newest, number or A to Z. Tap a tag to open its card.
-5. **Print signboards** gives one PDF with every board (or only those matching your search
-   or filter), in number order, one board per page at actual size, ready for the print shop.
-6. **Settings** (tap the round initial at the top right) sets the department and nursery names
+4. The **plant register** shows every plant as a tag with its photo. Search by name, filter by
+   type, and sort by newest, oldest or A to Z. Tap a tag to open its card. Plants are not
+   numbered, so deleting one never leaves a gap.
+5. **Deleting:** open a plant's card and tap **Delete this plant**, or tap **Select** on the
+   register, tick several plants and tap **Delete**. You always get a confirmation first. The
+   plant's PDF, signboard and photo go to Google Drive trash (restorable for 30 days); a printed
+   QR code for a deleted plant stops working.
+6. **Print signboards** gives one PDF with every board (or only those matching your search or
+   filter, or the ones you selected), one board per page at actual size, for the print shop.
+7. **Settings** (tap the round initial at the top right) sets the department and nursery names
    printed on every page and the board size. After changing them, **Rebuild all files** updates
-   every existing PDF and board. Links stay the same.
-7. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
-8. The phone's back button closes the plant card or the form, like in any app.
+   every existing PDF and board. Links stay the same. **Clean up leftover files** moves files
+   from interrupted saves (not used by any plant) to Drive trash.
+8. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
+9. The phone's back button closes the plant card or the form, like in any app.
 
 ### Printing tips for outdoor boards
 
