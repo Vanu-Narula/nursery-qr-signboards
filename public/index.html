@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c4d2e">
+  <title>Nursery QR Signboards</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/icon-192.png" alt="" class="logo">
+      <div>
+        <strong>Nursery QR</strong>
+        <small lang="pa">ਨਰਸਰੀ ਸਾਈਨਬੋਰਡ</small>
+      </div>
+    </div>
+    <div class="who" id="who" hidden>
+      <span id="who-email"></span>
+      <button class="btn tiny ghost-light" id="btn-signout" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Loading -->
+    <section id="view-loading" class="view">
+      <div class="card center"><div class="spinner"></div><p id="loading-text" class="muted">Loading…</p></div>
+    </section>
+
+    <!-- Server not configured -->
+    <section id="view-setup" class="view" hidden>
+      <div class="card">
+        <h2>Almost ready</h2>
+        <p id="setup-text">The server has no Google client ID yet. In Vercel, open this project's
+          <b>Settings → Environment Variables</b>, add <code>GOOGLE_CLIENT_ID</code>, then redeploy.
+          The README explains how to get the ID.</p>
+      </div>
+    </section>
+
+    <!-- Sign in -->
+    <section id="view-signin" class="view" hidden>
+      <div class="card hero">
+        <h1>Plant signboards with QR codes</h1>
+        <p>Take a photo, type the plant's name and description, and the app will:</p>
+        <ol class="howto">
+          <li>make the plant's information PDF (Punjabi + English),</li>
+          <li>save it in your Google Drive with a public link,</li>
+          <li>make a printable signboard whose QR code opens that PDF.</li>
+        </ol>
+        <button id="btn-signin" class="btn primary big" type="button">Sign in with Google</button>
+        <p class="muted small">Everything is saved in a folder called <b>Nursery QR Signboards</b> in your own Google Drive.
+          The app can only see files it created there.</p>
+      </div>
+    </section>
+
+    <!-- Plant list -->
+    <section id="view-list" class="view" hidden>
+      <div class="toolbar">
+        <button id="btn-add" class="btn primary" type="button">+ Add plant</button>
+        <input id="search" type="search" placeholder="Search by name or number" autocomplete="off">
+      </div>
+      <div class="toolbar secondary">
+        <span id="count" class="muted"></span>
+        <span class="spacer"></span>
+        <button id="btn-print" class="btn small" type="button">Print signboards</button>
+        <button id="btn-csv" class="btn small ghost" type="button">Export list</button>
+        <button id="btn-settings" class="btn small ghost" type="button">Settings</button>
+      </div>
+      <ul id="plant-list" class="plant-list"></ul>
+      <div id="empty" class="card empty" hidden>
+        <p>No plants yet.</p>
+        <p class="muted">Tap <b>+ Add plant</b> to make the first signboard.</p>
+      </div>
+    </section>
+
+    <!-- Add / edit plant -->
+    <section id="view-form" class="view" hidden>
+      <form id="plant-form" class="card" novalidate>
+        <div class="form-head">
+          <h2 id="form-title">Add plant</h2>
+          <span id="form-number" class="pill" hidden></span>
+        </div>
+
+        <div class="photo-box" id="photo-box">
+          <img id="photo-preview" alt="Plant photo" hidden>
+          <div id="photo-empty" class="photo-empty">No photo yet</div>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" id="btn-camera">Take photo</button>
+          <button type="button" class="btn ghost" id="btn-gallery">Choose from gallery</button>
+          <input type="file" id="in-camera" accept="image/*" capture="environment" hidden>
+          <input type="file" id="in-gallery" accept="image/*" hidden>
+        </div>
+
+        <label>Punjabi name <span lang="pa" class="muted">ਪੰਜਾਬੀ ਨਾਮ</span>
+          <input name="name_pa" lang="pa" maxlength="120" placeholder="ਨਿੰਮ" autocomplete="off">
+        </label>
+        <label>English name <span class="req">*</span>
+          <input name="name_en" maxlength="120" placeholder="Neem" autocomplete="off" required>
+        </label>
+        <label>Scientific name
+          <input name="scientific" maxlength="120" placeholder="Azadirachta indica" autocomplete="off" autocapitalize="sentences">
+        </label>
+        <div class="grid2">
+          <label>Family
+            <input name="family" maxlength="80" placeholder="Meliaceae" autocomplete="off">
+          </label>
+          <label>Type
+            <select name="type">
+              <option value="">—</option>
+              <option value="tree">Tree · ਰੁੱਖ</option>
+              <option value="shrub">Shrub · ਝਾੜੀ</option>
+              <option value="herb">Herb · ਬੂਟੀ</option>
+              <option value="climber">Climber · ਵੇਲ</option>
+              <option value="grass">Grass / Bamboo · ਘਾਹ / ਬਾਂਸ</option>
+              <option value="palm">Palm · ਪਾਮ</option>
+              <option value="other">Other · ਹੋਰ</option>
+            </select>
+          </label>
+        </div>
+        <label>Description in Punjabi <span lang="pa" class="muted">ਜਾਣਕਾਰੀ</span>
+          <textarea name="desc_pa" lang="pa" rows="6" maxlength="8000"></textarea>
+        </label>
+        <label>Description in English
+          <textarea name="desc_en" rows="6" maxlength="8000"></textarea>
+        </label>
+        <p class="hint">Tip: start a line with <b>-</b> to make it a bullet point in the PDF.</p>
+        <p id="form-warning" class="warning" hidden></p>
+
+        <div class="row actions">
+          <button type="submit" class="btn primary big" id="btn-save">Save &amp; make PDF</button>
+          <button type="button" class="btn ghost" id="btn-cancel">Cancel</button>
+        </div>
+        <div class="danger-zone" id="danger" hidden>
+          <button type="button" class="btn danger small" id="btn-delete">Delete this plant</button>
+          <p class="muted small">Deleting moves its files to Drive trash. The printed QR code will stop working.</p>
+        </div>
+      </form>
+    </section>
+
+    <!-- Progress -->
+    <section id="view-progress" class="view" hidden>
+      <div class="card">
+        <h2 id="progress-title">Saving…</h2>
+        <ol id="steps" class="steps"></ol>
+        <p id="progress-error" class="error" hidden></p>
+        <div class="row" id="progress-actions" hidden>
+          <button type="button" class="btn primary" id="btn-progress-back">Back</button>
+        </div>
+        <p class="muted small" id="progress-keep">Keep this page open until it finishes.</p>
+      </div>
+    </section>
+
+    <!-- Done -->
+    <section id="view-done" class="view" hidden>
+      <div class="card done">
+        <div class="tick">✓</div>
+        <h2>Saved</h2>
+        <p id="done-name" class="done-name"></p>
+        <div class="row wrap">
+          <a class="btn primary" id="done-pdf" target="_blank" rel="noopener">Open plant PDF</a>
+          <button class="btn" id="done-sign" type="button">Download signboard</button>
+        </div>
+        <ul id="done-notes" class="notes"></ul>
+        <p class="muted small">The QR code always opens the same PDF link, so if you edit this plant later the printed board keeps working.</p>
+        <div class="row">
+          <button class="btn primary" id="done-next" type="button">+ Add next plant</button>
+          <button class="btn ghost" id="done-list" type="button">Back to list</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view" hidden>
+      <form id="settings-form" class="card" novalidate>
+        <h2>Settings</h2>
+        <p class="muted">These names are printed at the top of every PDF and signboard.</p>
+        <label>Department (Punjabi)<input name="org_pa" lang="pa" maxlength="90"></label>
+        <label>Department (English)<input name="org_en" maxlength="90"></label>
+        <label>Nursery name (Punjabi)<input name="nursery_pa" lang="pa" maxlength="90"></label>
+        <label>Nursery name (English)<input name="nursery_en" maxlength="90"></label>
+        <label>Signboard size
+          <select name="sign_size">
+            <option value="A5">A5 – 210 × 148 mm</option>
+            <option value="A4">A4 – 297 × 210 mm</option>
+            <option value="A6">A6 – 148 × 105 mm</option>
+          </select>
+        </label>
+        <div class="row actions">
+          <button type="submit" class="btn primary">Save settings</button>
+          <button type="button" class="btn ghost" id="settings-cancel">Cancel</button>
+        </div>
+        <hr>
+        <h3>Rebuild every PDF and signboard</h3>
+        <p class="muted small">Use this after changing the names or size above. Links and QR codes stay the same,
+          so boards already printed keep working. It takes a few seconds per plant.</p>
+        <button type="button" class="btn" id="btn-rebuild">Rebuild all</button>
+        <hr>
+        <p><a id="drive-folder-link" target="_blank" rel="noopener">Open the Nursery QR Signboards folder in Google Drive ↗</a></p>
+      </form>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
