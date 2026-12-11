@@ -33,6 +33,7 @@ NEEM = {
     "scientific": "Azadirachta indica",
     "family": "Meliaceae",
     "type": "tree",
+    "uses": ["herbal", "timber"],
     "desc_pa": (
         "ਨਿੰਮ ਇੱਕ ਤੇਜ਼ੀ ਨਾਲ ਵਧਣ ਵਾਲਾ ਸਦਾਬਹਾਰ ਰੁੱਖ ਹੈ ਜੋ ਗਰਮੀ ਅਤੇ ਸੋਕਾ ਚੰਗੀ ਤਰ੍ਹਾਂ ਸਹਿ ਲੈਂਦਾ ਹੈ।\n"
         "- ਇਸ ਦੀ ਛਾਂ ਸੰਘਣੀ ਹੁੰਦੀ ਹੈ ਅਤੇ ਇਹ ਸੜਕਾਂ ਦੇ ਕਿਨਾਰੇ ਲਗਾਉਣ ਲਈ ਵਧੀਆ ਹੈ।\n"
