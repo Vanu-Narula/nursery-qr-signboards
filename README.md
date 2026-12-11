@@ -94,14 +94,22 @@ allow access to Google Drive.
 ## Daily use
 
 1. Open the site on your phone. **Add to Home screen** makes it open like an app.
-2. **+ Add plant → Take photo**, fill in the names (Punjabi keyboard: Gboard → Languages →
-   Punjabi) and the description. Start a line with `-` to make a bullet point.
-3. **Save & make PDF**. After a few seconds you can open the PDF and download the signboard.
-4. **Print signboards** on the list page gives one PDF with every board (or only those
-   matching your search), one board per page at actual size, ready for the print shop.
-5. **Settings** sets the department and nursery names printed on every page and the board size.
-   After changing them, **Rebuild all** updates every existing PDF and board. Links stay the same.
-6. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
+2. Tap **Add plant** (the yellow button), then **Take photo**, and fill in the names
+   (Punjabi keyboard: Gboard → Languages → Punjabi) and the descriptions. The signboard
+   preview updates as you type. Start a line with `-` to make a bullet point in the PDF.
+   To try the app quickly, tap **Try it with an example plant: Areca palm**.
+3. **Save and make PDF**. After a few seconds the plant's card opens with its QR code:
+   scan it with another phone to see exactly what visitors will see. From the card you can
+   open the PDF, download the signboard, share the link or edit the plant.
+4. The **plant register** shows every plant as a tag with its number and photo. Search by
+   name or number, filter by type, and sort by newest, number or A to Z. Tap a tag to open its card.
+5. **Print signboards** gives one PDF with every board (or only those matching your search
+   or filter), in number order, one board per page at actual size, ready for the print shop.
+6. **Settings** (tap the round initial at the top right) sets the department and nursery names
+   printed on every page and the board size. After changing them, **Rebuild all files** updates
+   every existing PDF and board. Links stay the same.
+7. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
+8. The phone's back button closes the plant card or the form, like in any app.
 
 ### Printing tips for outdoor boards
 

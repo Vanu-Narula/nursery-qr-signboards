@@ -21,14 +21,18 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 import json
+import logging
 import os
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Literal, Optional
 
+import segno
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field, field_validator
@@ -36,6 +40,9 @@ from pydantic import BaseModel, Field, field_validator
 from nursery.pdfs import SIGN_SIZES, build_info_pdf, build_signboards_pdf
 
 app = FastAPI(title="Nursery QR Signboards", docs_url=None, redoc_url=None, openapi_url=None)
+
+# fontTools logs every font-subsetting step at INFO; keep Vercel's logs readable.
+logging.getLogger("fontTools").setLevel(logging.WARNING)
 
 MAX_PHOTO_BYTES = 3_200_000  # Vercel caps request bodies at 4.5 MB; base64 adds ~33%
 
@@ -83,6 +90,18 @@ class SignItem(Plant):
         if not v.startswith("https://"):
             raise ValueError("QR link must start with https://")
         return v
+
+
+class ClientLog(BaseModel):
+    where: str = Field("", max_length=120)
+    message: str = Field("", max_length=1000)
+    status: Optional[int] = None
+    detail: str = Field("", max_length=2000)
+    ua: str = Field("", max_length=300)
+    online: Optional[bool] = None
+    visible: str = Field("", max_length=20)
+    plant: str = Field("", max_length=80)
+    count: Optional[int] = None
 
 
 class SignboardRequest(BaseModel):
@@ -186,6 +205,27 @@ def plant_pdf(req: PlantPdfRequest, _user: str = Depends(require_admin)) -> Resp
 def signboards(req: SignboardRequest, _user: str = Depends(require_admin)) -> Response:
     items = [p.model_dump() for p in req.plants]
     return _pdf(build_signboards_pdf(items, req.settings.model_dump(), req.size))
+
+
+@app.post("/api/client-log", status_code=204)
+def client_log(entry: ClientLog, user: str = Depends(require_admin)) -> Response:
+    """Errors from the admin app on the phone, written to the server log (Vercel > Logs)."""
+    record = {"event": "app-error", "user": user, **entry.model_dump(exclude_none=True)}
+    print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
+    return Response(status_code=204)
+
+
+@app.get("/api/qr.svg")
+def qr_svg(u: str) -> Response:
+    """QR code (SVG) for a plant's Drive link, shown in the app so it can be scanned on screen."""
+    if not u.startswith("https://drive.google.com/") or len(u) > 300:
+        raise HTTPException(400, "Only Google Drive links can be turned into QR codes here.")
+    qr = segno.make(u, error="q", micro=False)
+    buf = io.BytesIO()
+    qr.save(buf, kind="svg", scale=1, border=4, dark="#16231b", light="#ffffff",
+            xmldecl=False, omitsize=True)
+    return Response(buf.getvalue(), media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @app.get("/", include_in_schema=False)
