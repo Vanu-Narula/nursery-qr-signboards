@@ -127,6 +127,13 @@ allow access to Google Drive.
    from interrupted saves (not used by any plant) to Drive trash.
 8. **Export list** downloads a spreadsheet (CSV) of all plants with their links.
 9. The phone's back button closes the plant card or the form, like in any app.
+10. **Staying signed in:** Google's sign-in lasts one hour at a time (Google sets this; apps can't
+    change it). The app remembers the sign-in on the phone, so reloading the page or reopening the
+    app within that hour doesn't ask again. While you are working, the app renews the sign-in on
+    your next tap once it has under 10 minutes left (a Google window may flash for a moment). After
+    a longer break, one tap on **Sign in with Google** brings you back. Whatever you were typing
+    in the plant form, including the photo, is kept until you save or discard it, even if the page
+    reloads. **Sign out** removes all of this from the phone.
 
 ### Printing tips for outdoor boards
 
